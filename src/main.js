@@ -45,7 +45,7 @@ const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 90
 scene.add(camera);
 
 const world = createWorld(scene, camera, assets);
-const player = createPlayer(scene, world.heightAt, world.spawn, assets.character?.scene || null);
+const player = createPlayer(scene, world.heightAt, world.spawn, assets.characters?.[0] || assets.character);
 
 // ---------- DOM ----------
 const hud = document.getElementById('hud');
@@ -95,6 +95,16 @@ const SUITS = [
 ];
 let suit = null;
 let fuel = 100, fuelMax = 100;
+let currentChar = assets.characters?.[0] || assets.character;
+
+// ---------- character skins ----------
+const skinEls = [...document.querySelectorAll('#skins .skin')];
+let skinIndex = 0;
+function selectSkin(i) {
+  skinIndex = i;
+  skinEls.forEach((el, j) => el.classList.toggle('sel', j === i));
+}
+skinEls.forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); selectSkin(Number(el.dataset.i)); }));
 let suitMenuOpen = false;
 let skillMenuOpen = false;
 let autoSuitPrompted = false;
@@ -283,6 +293,7 @@ function closeSkillMenu() {
 addEventListener('keydown', (e) => {
   if (e.code === 'Space') e.preventDefault();
   keys.add(e.code);
+  if (state === 'menu' && /^Digit[1-4]$/.test(e.code)) selectSkin(Number(e.code.slice(-1)) - 1);
   if (e.code === 'KeyR' && state === 'dead') restart();
   if (suitMenuOpen && ['Digit1', 'Digit2', 'Digit3'].includes(e.code)) {
     chooseSuit(Number(e.code.slice(-1)) - 1);
@@ -324,6 +335,11 @@ document.addEventListener('pointerlockchange', () => {
 });
 
 function start() {
+  const char = assets.characters?.[skinIndex];
+  if (char && char !== currentChar) {
+    currentChar = char;
+    player.setCharacter(char);
+  }
   state = 'playing';
   overlay.classList.add('hidden');
   hud.classList.remove('hidden');

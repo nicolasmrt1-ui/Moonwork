@@ -47,17 +47,23 @@ function buildJetpack() {
   return { group: g, flames, glow, bodyMat };
 }
 
-export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, characterScene = null) {
+export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character = null) {
   const group = new THREE.Group();
   scene.add(group);
 
-  // ---- rigged character model (GLB/FBX) ----
+  // ---- rigged character model (GLB/FBX) — swappable skins ----
   let model = null, mixer = null, actions = {};
   const resolved = {};
   let currentAnim = null;
 
-  if (characterScene) {
-    model = skeletonClone(characterScene);
+  function setCharacter(char) {
+    if (model) { group.remove(model); model.traverse((o) => { o.geometry?.dispose?.(); }); }
+    model = null; mixer = null; actions = {};
+    for (const k of Object.keys(resolved)) delete resolved[k];
+    currentAnim = null;
+    if (!char || !char.scene) return;
+
+    model = skeletonClone(char.scene);
     // normalize: ~1.7m tall, feet at y=0, centered
     const box = new THREE.Box3().setFromObject(model);
     const h = box.max.y - box.min.y || 1;
@@ -70,36 +76,37 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, characterS
     ));
     model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
 
-    // ---- Kael "Rift" Voss: matte black exoskeleton + neon blue accents ----
-    const kaelMats = new Set();
-    model.traverse((o) => {
-      if (!o.isMesh || !o.material) return;
-      for (const mt of Array.isArray(o.material) ? o.material : [o.material]) {
-        if (!mt || kaelMats.has(mt)) continue;
-        kaelMats.add(mt);
-        if (mt.color) mt.color.multiplyScalar(0.3);
-        if (mt.emissive && mt.emissive.setHex) mt.emissive.setHex(0x0a1e3d);
-      }
-    });
-    const neonMat = new THREE.MeshStandardMaterial({
-      color: 0x66eeff, emissive: 0x33ccff, emissiveIntensity: 3.2,
-    });
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.02), neonMat);
-    visor.position.set(0, 1.52, 0.18);
-    const chestCore = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.18, 0.02), neonMat);
-    chestCore.position.set(0, 1.12, 0.19);
-    model.add(visor, chestCore);
-
+    // Kael "Rift" Voss reskin — only for the fallback robot, real skins keep their look
+    if (char.kael) {
+      const kaelMats = new Set();
+      model.traverse((o) => {
+        if (!o.isMesh || !o.material) return;
+        for (const mt of Array.isArray(o.material) ? o.material : [o.material]) {
+          if (!mt || kaelMats.has(mt)) continue;
+          kaelMats.add(mt);
+          if (mt.color) mt.color.multiplyScalar(0.3);
+          if (mt.emissive && mt.emissive.setHex) mt.emissive.setHex(0x0a1e3d);
+        }
+      });
+      const neonMat = new THREE.MeshStandardMaterial({
+        color: 0x66eeff, emissive: 0x33ccff, emissiveIntensity: 3.2,
+      });
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.02), neonMat);
+      visor.position.set(0, 1.52, 0.18);
+      const chestCore = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.18, 0.02), neonMat);
+      chestCore.position.set(0, 1.12, 0.19);
+      model.add(visor, chestCore);
+    }
     group.add(model);
 
     mixer = new THREE.AnimationMixer(model);
-    for (const clip of characterScene.animations || []) {
+    for (const clip of char.animations || []) {
       actions[clip.name] = mixer.clipAction(clip);
     }
     // resolve state names to whatever clips this rig actually has
     for (const [key, pats] of Object.entries(ANIM_PATTERNS)) {
       for (const p of pats) {
-        const clip = (characterScene.animations || []).find((c) => c.name.toLowerCase().includes(p));
+        const clip = (char.animations || []).find((c) => c.name.toLowerCase().includes(p));
         if (clip) { resolved[key] = clip.name; break; }
       }
     }
@@ -109,6 +116,7 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, characterS
     }
     playAnim(resolved.idle);
   }
+  setCharacter(character);
 
   // jetpack rig (attached to group, behind character)
   const jet = buildJetpack();
@@ -286,5 +294,5 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, characterS
 
   function elapsedSince(t) { return t < 0 ? 999 : performance.now() / 1000 - t; }
 
-  return { group, state, update, respawn, die, applySuit, setSkillMults, EYE_HEIGHT, model };
+  return { group, state, update, respawn, die, applySuit, setSkillMults, setCharacter, EYE_HEIGHT, get model() { return model; } };
 }
