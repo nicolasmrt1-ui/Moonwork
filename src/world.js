@@ -335,28 +335,56 @@ function buildScatter(scene, assets, colliders) {
 
   // no vegetation outside — trees live inside the dome only
 
-  // base outpost props near the habitat (not in the door corridor)
+  // ---- moon base outpost (KayKit Space Base Bits) ----
+  // door corridor (-Z, |x| < ~6) stays clear for the Earth reveal
   const outpost = new THREE.Group();
   scene.add(outpost);
-  const put = (model, x, z, ry = 0, s = 1) => {
+  const faceCenter = (x, z) => Math.atan2(-x, -z);
+  const put = (name, x, z, { ry, s = 1, cr = 0, flat = false } = {}) => {
+    const model = (assets.base && assets.base[name]) ||
+      (name === 'lander_A' ? assets.props?.lander : name === 'solarpanel' ? assets.props?.solar : name === 'windturbine_tall' ? assets.props?.turbine : null);
+    if (!model) return;
     const inst = model.clone(true);
     prepModel(inst);
-    inst.position.set(x, heightAt(x, z) - 0.1, z);
-    inst.rotation.y = ry;
+    inst.position.set(x, heightAt(x, z) - (flat ? 0.35 : 0.1), z);
+    inst.rotation.y = ry ?? faceCenter(x, z);
     inst.scale.setScalar(s);
     outpost.add(inst);
+    if (cr) colliders.push({ x, z, r: cr });
     return inst;
   };
-  put(assets.props.lander, 20, -18, 2.2, 1.4);       // lander to the east of the door view
-  put(assets.props.solar, -16, -24, 0.4);
-  put(assets.props.solar, -13.5, -25.5, 0.9);
-  put(assets.props.solar, -11, -22.5, 1.3);
-  put(assets.props.turbine, 26, 12, -0.8, 1.1);
-  put(assets.props.turbine, -24, 14, 2.4, 0.9);
-  colliders.push(
-    { x: 20, z: -18, r: 4.5 }, { x: -14.75, z: -24.75, r: 2.6 },
-    { x: 26, z: 12, r: 2.2 }, { x: -24, z: 14, r: 2.0 },
-  );
+
+  // landing pad + vehicles (east)
+  put('landingpad_large', 36, -36, { s: 1.6, cr: 7, flat: true });
+  put('lander_A', 34.5, -35, { s: 1.4, cr: 3 });
+  put('lander_B', 38.5, -33, { s: 1.2, cr: 2.5 });
+  put('spacetruck', 14, 34, { s: 1.3, cr: 2.6 });
+  put('spacetruck_trailer', 17.5, 35.5, { s: 1.3, cr: 2.2 });
+
+  // habitat modules ringing the dome
+  put('basemodule_A', -27, -18, { s: 1.5, cr: 4 });
+  put('basemodule_B', -31, 6, { s: 1.4, cr: 4 });
+  put('basemodule_C', 25, 24, { s: 1.5, cr: 4 });
+  put('basemodule_D', 30, -12, { s: 1.3, cr: 4 });
+  put('basemodule_garage', -22, 26, { s: 1.4, cr: 4 });
+  put('tunnel_straight_A', -24.5, -6, { s: 1.4, ry: 0.5, cr: 2 });
+  put('tunnel_straight_B', 27.5, 6, { s: 1.4, ry: -0.9, cr: 2 });
+
+  // cargo & containers (south-east)
+  put('cargodepot_A', 17, -27, { s: 1.3, cr: 3.2 });
+  put('cargodepot_B', 21, -24, { s: 1.2, cr: 3 });
+  put('containers_A', 15, -22, { s: 1.2, cr: 2 });
+  put('containers_B', 18.5, -20, { s: 1.1, cr: 2 });
+
+  // drilling rig (far west)
+  put('drill_structure', -46, -38, { s: 1.6, cr: 4 });
+
+  // power: solar array + wind turbines
+  put('solarpanel', -19, -27, { s: 1.5, ry: 0.4, cr: 2 });
+  put('solarpanel', -15.5, -28.5, { s: 1.5, ry: 0.9, cr: 2 });
+  put('solarpanel', -22, -23.5, { s: 1.5, ry: -0.2, cr: 2 });
+  put('windturbine_tall', 33, 6, { s: 1.4, cr: 2 });
+  put('windturbine_tall', -30, -10, { s: 1.2, cr: 2 });
 }
 
 // ---------- oxygen stations ----------
