@@ -330,6 +330,42 @@ function scatterModels(scene, templates, count, opts, colliders, avoid) {
   return placed;
 }
 
+// normalize a photoscan model to a target height (real-world meters)
+function normHeight(tpl, h) {
+  const c = tpl.clone(true);
+  c.updateMatrixWorld(true);
+  const size = new THREE.Box3().setFromObject(c).getSize(new THREE.Vector3());
+  c.scale.multiplyScalar(h / Math.max(size.y, 0.001));
+  return c;
+}
+
+// scatter inside an ellipse region (cx,cz center; rx,rz radii)
+function scatterRegion(scene, templates, count, opts, colliders) {
+  const rand = mulberry32(opts.seed);
+  const up = new THREE.Vector3(0, 1, 0);
+  const q = new THREE.Quaternion();
+  let placed = 0, guard = 0;
+  while (placed < count && guard++ < count * 40) {
+    const a = rand() * Math.PI * 2;
+    const rr = Math.sqrt(rand());
+    const x = opts.cx + Math.cos(a) * opts.rx * rr;
+    const z = opts.cz + Math.sin(a) * opts.rz * rr;
+    if (opts.avoid && opts.avoid(x, z)) continue;
+    const tpl = templates[(rand() * templates.length) | 0];
+    const inst = tpl.clone(true);
+    prepModel(inst);
+    const s = opts.scale[0] + rand() * (opts.scale[1] - opts.scale[0]);
+    inst.scale.setScalar(s);
+    q.setFromAxisAngle(up, rand() * Math.PI * 2);
+    inst.quaternion.copy(q);
+    inst.position.set(x, heightAt(x, z) - opts.sink * s, z);
+    scene.add(inst);
+    if (opts.colliderR) colliders.push({ x, z, r: opts.colliderR * s });
+    placed++;
+  }
+  return placed;
+}
+
 function buildScatter(scene, assets, colliders) {
   const avoidHabitat = (x, z) => {
     const d = Math.hypot(x, z);
@@ -341,66 +377,73 @@ function buildScatter(scene, assets, colliders) {
   const avoidStations = (x, z) =>
     colliders.some((c) => c.station && Math.hypot(x - c.x, z - c.z) < 18);
 
-  // rocks — two passes: singles + clusters
-  scatterModels(scene, assets.rocks.slice(0, 2), 70, {
-    seed: 11, minR: 22, maxR: 1050, scale: [0.7, 2.6], sink: 0.15, colliderR: 0.9,
-  }, colliders, avoidHabitat);
-  scatterModels(scene, assets.rocks.slice(2), 26, {
-    seed: 22, minR: 22, maxR: 1000, scale: [1.2, 3.2], sink: 0.2, colliderR: 1.6,
-  }, colliders, (x, z) => avoidHabitat(x, z) || avoidStations(x, z));
+  // --- lunar rocks (moon collection photoscans) ---
+  if (assets.rocks.length) {
+    scatterModels(scene, assets.rocks, 90, {
+      seed: 11, minR: 22, maxR: 1050, scale: [0.5, 2.0], sink: 0.18, colliderR: 0.8,
+    }, colliders, avoidHabitat);
+  }
 
-  // no vegetation outside — trees live inside the dome only
+  // --- cliff / boulder formations ---
+  if (assets.formations.length) {
+    const formT = assets.formations.map((t) => normHeight(t, 10));
+    scatterRegion(scene, formT, 10, {
+      seed: 23, cx: 0, cz: 0, rx: 720, rz: 720,
+      scale: [0.8, 1.8], sink: 0.3, colliderR: 2.2,
+      avoid: (x, z) => avoidHabitat(x, z) || avoidStations(x, z),
+    }, colliders);
+  }
 
-  // ---- moon base outpost (KayKit Space Base Bits) ----
-  // door corridor (-Z, |x| < ~6) stays clear for the Earth reveal
-  const outpost = new THREE.Group();
-  scene.add(outpost);
-  const faceCenter = (x, z) => Math.atan2(-x, -z);
-  const put = (name, x, z, { ry, s = 1, cr = 0, flat = false } = {}) => {
-    const model = (assets.base && assets.base[name]) ||
-      (name === 'lander_A' ? assets.props?.lander : name === 'solarpanel' ? assets.props?.solar : name === 'windturbine_tall' ? assets.props?.turbine : null);
-    if (!model) return;
-    const inst = model.clone(true);
-    prepModel(inst);
-    inst.position.set(x, heightAt(x, z) - (flat ? 0.35 : 0.1), z);
-    inst.rotation.y = ry ?? faceCenter(x, z);
-    inst.scale.setScalar(s);
-    outpost.add(inst);
-    if (cr) colliders.push({ x, z, r: cr });
-    return inst;
+  // --- pine forest grove (pine_forest collection) ---
+  const byName = (n) => {
+    const i = assets.floraNames.indexOf(n);
+    return i >= 0 ? assets.flora[i] : null;
   };
+  const GROVE = { cx: 280, cz: 90, rx: 115, rz: 95 };
+  const inGrove = (x, z) => {
+    const nx = (x - GROVE.cx) / GROVE.rx, nz = (z - GROVE.cz) / GROVE.rz;
+    return nx * nx + nz * nz <= 1;
+  };
+  const pick = (names, h) => names.map(byName).filter(Boolean).map((t) => normHeight(t, h));
 
-  // landing pad + vehicles (east)
-  put('landingpad_large', 36, -36, { s: 1.6, cr: 7, flat: true });
-  put('lander_A', 34.5, -35, { s: 1.4, cr: 3 });
-  put('lander_B', 38.5, -33, { s: 1.2, cr: 2.5 });
-  put('spacetruck', 14, 34, { s: 1.3, cr: 2.6 });
-  put('spacetruck_trailer', 17.5, 35.5, { s: 1.3, cr: 2.2 });
+  const trees = pick(['pine_tree_01'], 11);
+  if (trees.length) {
+    scatterRegion(scene, trees, 22, {
+      seed: 31, ...GROVE, scale: [0.8, 1.3], sink: 0.25, colliderR: 1.2,
+      avoid: (x, z) => !inGrove(x, z),
+    }, colliders);
+  }
+  const saplings = pick(['fir_sapling', 'pine_sapling_small'], 3);
+  if (saplings.length) {
+    scatterRegion(scene, saplings, 26, {
+      seed: 32, ...GROVE, scale: [0.7, 1.4], sink: 0.1, colliderR: 0.4,
+      avoid: (x, z) => !inGrove(x, z),
+    }, colliders);
+  }
+  const ground = pick(['fern_02', 'grass_medium_01', 'moss_01'], 0.8);
+  if (ground.length) {
+    scatterRegion(scene, ground, 60, {
+      seed: 33, ...GROVE, scale: [0.8, 1.6], sink: 0.02,
+      avoid: (x, z) => !inGrove(x, z),
+    }, colliders);
+  }
+  const debris = pick(['pine_roots', 'tree_stump_01', 'tree_stump_02', 'dead_tree_trunk', 'dry_branches_medium_01', 'rock_moss_set_01'], 1.6);
+  if (debris.length) {
+    scatterRegion(scene, debris, 20, {
+      seed: 34, ...GROVE, scale: [0.7, 1.5], sink: 0.15, colliderR: 0.5,
+      avoid: (x, z) => !inGrove(x, z),
+    }, colliders);
+  }
 
-  // habitat modules ringing the dome
-  put('basemodule_A', -27, -18, { s: 1.5, cr: 4 });
-  put('basemodule_B', -31, 6, { s: 1.4, cr: 4 });
-  put('basemodule_C', 25, 24, { s: 1.5, cr: 4 });
-  put('basemodule_D', 30, -12, { s: 1.3, cr: 4 });
-  put('basemodule_garage', -22, 26, { s: 1.4, cr: 4 });
-  put('tunnel_straight_A', -24.5, -6, { s: 1.4, ry: 0.5, cr: 2 });
-  put('tunnel_straight_B', 27.5, 6, { s: 1.4, ry: -0.9, cr: 2 });
-
-  // cargo & containers (south-east)
-  put('cargodepot_A', 17, -27, { s: 1.3, cr: 3.2 });
-  put('cargodepot_B', 21, -24, { s: 1.2, cr: 3 });
-  put('containers_A', 15, -22, { s: 1.2, cr: 2 });
-  put('containers_B', 18.5, -20, { s: 1.1, cr: 2 });
-
-  // drilling rig (far west)
-  put('drill_structure', -46, -38, { s: 1.6, cr: 4 });
-
-  // power: solar array + wind turbines
-  put('solarpanel', -19, -27, { s: 1.5, ry: 0.4, cr: 2 });
-  put('solarpanel', -15.5, -28.5, { s: 1.5, ry: 0.9, cr: 2 });
-  put('solarpanel', -22, -23.5, { s: 1.5, ry: -0.2, cr: 2 });
-  put('windturbine_tall', 33, 6, { s: 1.4, cr: 2 });
-  put('windturbine_tall', -30, -10, { s: 1.2, cr: 2 });
+  // --- planters & shrubs around the base ---
+  if (assets.props.length) {
+    const propT = assets.props.map((t) => normHeight(t, 1.2));
+    scatterRegion(scene, propT, 14, {
+      seed: 35, cx: 0, cz: 0, rx: 15, rz: 15,
+      scale: [0.8, 1.4], sink: 0.05, colliderR: 0.6,
+      avoid: (x, z) => (Math.abs(x) < 3 && z < -2) || Math.hypot(x, z) > 15,
+    }, colliders);
+  }
 }
 
 // ---------- oxygen stations ----------
