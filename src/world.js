@@ -12,7 +12,6 @@ function loadTex(url, repeat) {
 const TERRAIN_DIFF = loadTex('/assets/textures/terrain_diff.jpg', 200);   // ~12m tiles over 2400m
 const TERRAIN_NOR = loadTex('/assets/textures/terrain_nor.jpg', 200);
 const TERRAIN_ROUGH = loadTex('/assets/textures/terrain_rough.jpg', 200);
-const SOIL_DIFF = loadTex('/assets/textures/soil_diff.jpg', 2);
 
 // ---------- seeded RNG + value noise ----------
 function mulberry32(seed) {
@@ -87,16 +86,7 @@ function heightRaw(x, z) {
   return h;
 }
 
-// flatten a pad under the habitat dome (inner 16u flat, blend out to 26u)
-const HAB_PAD_H = heightRaw(0, 0);
-export function heightAt(x, z) {
-  const h = heightRaw(x, z);
-  const d = Math.hypot(x, z);
-  if (d >= 26) return h;
-  const t = Math.min(1, Math.max(0, (d - 16) / 10));
-  const w = 1 - t * t * (3 - 2 * t);
-  return h * (1 - w) + HAB_PAD_H * w;
-}
+export const heightAt = heightRaw;
 
 // ---------- procedural Earth texture ----------
 function makeEarthTexture() {
@@ -197,7 +187,7 @@ function buildSky(scene) {
   stars.frustumCulled = false;
   sky.add(stars);
 
-  // Earth — big in the sky, positioned so exiting the habitat door (-Z) frames it
+  // Earth — big in the sky, hanging over the -Z horizon
   const earthGroup = new THREE.Group();
   earthGroup.position.set(0, 430, -2400);
   earthGroup.rotation.z = 0.25;
@@ -296,7 +286,7 @@ function buildTerrain() {
 
 
 // ---------- public API ----------
-export function createWorld(scene, camera, assets) {
+export function createWorld(scene) {
   const terrain = buildTerrain();
   scene.add(terrain);
   const sky = buildSky(scene);

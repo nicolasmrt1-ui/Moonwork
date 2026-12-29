@@ -44,7 +44,7 @@ scene.fog = new THREE.FogExp2(0x000005, 0.0009);
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 9000);
 scene.add(camera);
 
-const world = createWorld(scene, camera, assets);
+const world = createWorld(scene);
 const player = createPlayer(scene, world.heightAt, world.spawn, assets.characters?.[0] || assets.character);
 
 // ---------- DOM ----------
@@ -227,7 +227,7 @@ function pause() {
   startBtn.textContent = 'RESUME';
 }
 
-function die(reason = 'air') {
+function die() {
   state = 'dead';
   player.die();
   document.exitPointerLock?.();
@@ -294,7 +294,7 @@ function menuCamera(t) {
 }
 
 // ---------- survival: fall damage only — open moon, no resources ----------
-function updateGameplay(dt, t) {
+function updateGameplay(dt) {
   // fall damage — impact > 7 m/s hurts, scaled and capped
   if (player.state.impact > 0) {
     const impact = player.state.impact;
@@ -305,7 +305,7 @@ function updateGameplay(dt, t) {
       dmgflash.style.opacity = Math.min(1, dmg / 50 + 0.3);
     }
   }
-  if (hp <= 0) { hp = 0; die('health'); return; }
+  if (hp <= 0) { hp = 0; die(); return; }
 
   // HUD
   hpfill.style.width = `${(hp / hpMax) * 100}%`;
@@ -397,7 +397,7 @@ function tick() {
       player.update(dt, camYaw, moveX, moveZ, spaceHeld, sprint);
       resolveCollisions();
       updateCamera(dt);
-      updateGameplay(dt, t);
+      updateGameplay(dt);
       updateAbilities(dt);
     } else {
       // paused/dead: still render world, camera static-ish

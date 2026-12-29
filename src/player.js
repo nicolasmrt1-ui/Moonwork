@@ -68,39 +68,6 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
   }
   setCharacter(character);
 
-  // suit shoulder pads (revealed when a suit is chosen)
-  const suitPads = new THREE.Group();
-  const padMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0.5 });
-  for (const sx of [-1, 1]) {
-    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.3), padMat.clone());
-    pad.position.set(sx * 0.36, 1.5, 0);
-    pad.castShadow = true;
-    suitPads.add(pad);
-  }
-  suitPads.visible = false;
-  group.add(suitPads);
-
-  let suit = null;
-  const skillMult = { speed: 1, jump: 1, sprint: 1 };
-  function setSkillMults(speed, jump, sprint) {
-    skillMult.speed = speed; skillMult.jump = jump; skillMult.sprint = sprint;
-  }
-  const origColors = new Map();
-  function applySuit(s) {
-    suit = s;
-    suitPads.visible = true;
-    const sc = new THREE.Color(s.color);
-    for (const p of suitPads.children) p.material.color.copy(sc);
-    if (model) {
-      model.traverse((o) => {
-        if (o.isMesh && o.material && o.material.color) {
-          if (!origColors.has(o.material)) origColors.set(o.material, o.material.color.clone());
-          o.material.color.copy(origColors.get(o.material)).lerp(sc, 0.4);
-        }
-      });
-    }
-  }
-
   const state = {
     pos: new THREE.Vector3(spawn.x, heightAt(spawn.x, spawn.z) + EYE_HEIGHT, spawn.z),
     vel: new THREE.Vector3(),
@@ -155,7 +122,7 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
       dx /= len; dz /= len;
     }
 
-    const speed = WALK_SPEED * (suit ? suit.speed : 1) * skillMult.speed * (sprint ? SPRINT_MULT * skillMult.sprint : 1);
+    const speed = WALK_SPEED * (sprint ? SPRINT_MULT : 1);
     const tx = dx * speed, tz = dz * speed;
     const k = 1 - Math.exp(-10 * dt);
     state.vel.x += (tx - state.vel.x) * k;
@@ -164,7 +131,7 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
     // jump (on press, ground only) — flight returns with the suit system
     state.vel.y += GRAVITY * dt;
     if (spaceHeld && state.grounded && elapsedSince(lastJump) > JUMP_COOLDOWN) {
-      state.vel.y = JUMP_VEL * (suit ? suit.jump : 1) * skillMult.jump;
+      state.vel.y = JUMP_VEL;
       state.grounded = false;
       lastJump = performance.now() / 1000;
     }
@@ -212,5 +179,5 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
 
   function elapsedSince(t) { return t < 0 ? 999 : performance.now() / 1000 - t; }
 
-  return { group, state, update, respawn, die, applySuit, setSkillMults, setCharacter, EYE_HEIGHT, get model() { return model; } };
+  return { group, state, update, respawn, die, setCharacter, EYE_HEIGHT, get model() { return model; } };
 }
