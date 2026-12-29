@@ -17,6 +17,7 @@ const ANIM_PATTERNS = {
   walk:  ['walk'],
   run:   ['run'],
   air:   ['jump', 'fly', 'air', 'fall'],
+  fly:   ['falling_idle', 'fly', 'float', 'skydive', 'superman'],
   death: ['death', 'die'],
 };
 
@@ -254,7 +255,8 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
     }
 
     // ---- animation state ----
-    if (state.jetpack || !state.grounded) playAnim(resolved.air);
+    if (state.jetpack) playAnim(resolved.fly || resolved.air);
+    else if (!state.grounded) playAnim(resolved.air);
     else if (hSpeed > 5.5) playAnim(resolved.run);
     else if (hSpeed > 0.5) playAnim(resolved.walk);
     else playAnim(resolved.idle);
