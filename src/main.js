@@ -4,11 +4,31 @@ import { loadAssets } from './assets.js';
 import { createWorld } from './world.js';
 import { createPlayer } from './player.js';
 
-const assets = await loadAssets();
+function fatal(msg) {
+  console.error('[Moonwork]', msg);
+  const o = document.getElementById('overlay-msg');
+  const b = document.getElementById('start-btn');
+  if (o) { o.textContent = 'Failed to start: ' + msg; o.classList.add('dead'); }
+  if (b) b.style.display = 'none';
+}
+
+let assets;
+try {
+  assets = await loadAssets();
+} catch (e) {
+  fatal('asset load failed — ' + (e?.message || e));
+  throw e;
+}
 
 // ---------- renderer / scene ----------
 const app = document.getElementById('app');
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+} catch (e) {
+  fatal('WebGL unavailable — ' + e.message);
+  throw e;
+}
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
@@ -332,6 +352,12 @@ function updateGameplay(dt, t) {
       fuel = Math.min(fuelMax, fuel + FUEL_STATION_REGEN * dt);
       hp = Math.min(hpMax, hp + 2 * dt);
     }
+  }
+
+  // med bay inside the dome regenerates HP
+  const mb = world.habitat.medbay;
+  if (mb && hp < hpMax && Math.hypot(p.x - mb.x, p.z - mb.z) < mb.r) {
+    hp = Math.min(hpMax, hp + 12 * dt);
   }
 
   // fall damage — impact > 7 m/s hurts, scaled and capped

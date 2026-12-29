@@ -333,10 +333,7 @@ function buildScatter(scene, assets, colliders) {
     seed: 22, minR: 22, maxR: 1000, scale: [1.2, 3.2], sink: 0.2, colliderR: 1.6,
   }, colliders, (x, z) => avoidHabitat(x, z) || avoidStations(x, z));
 
-  // trees
-  scatterModels(scene, assets.trees, 55, {
-    seed: 33, minR: 26, maxR: 1000, scale: [0.9, 1.9], sink: 0.05, colliderR: 0.7,
-  }, colliders, (x, z) => avoidHabitat(x, z) || avoidStations(x, z));
+  // no vegetation outside — trees live inside the dome only
 
   // base outpost props near the habitat (not in the door corridor)
   const outpost = new THREE.Group();
@@ -591,10 +588,6 @@ function buildHabitat(scene, pickups, assets) {
     if (Math.abs(x) < 2.2 && z < -1) continue;          // keep door path clear
     if (spots.every((s) => Math.hypot(s.x - x, s.z - z) > 3)) spots.push({ x, z });
   }
-  // a few plants outside the door
-  const outside = [[-2.5, -17], [2.8, -19], [-3.5, -22], [1.8, -24]];
-  for (const [x, z] of outside) spots.push({ x, z, outside: true });
-
   const potGeo = new THREE.CylinderGeometry(0.55, 0.42, 0.55, 10);
   const potMat = new THREE.MeshStandardMaterial({ color: 0xa05a30, roughness: 0.85 });
   const potInst = new THREE.InstancedMesh(potGeo, potMat, spots.length);
@@ -657,19 +650,92 @@ function buildHabitat(scene, pickups, assets) {
   if (leafInst.instanceColor) leafInst.instanceColor.needsUpdate = true;
   g.add(potInst, stemInst, leafInst);
 
-  // a few small trees inside the dome
+  // interior grove — small trees inside the dome
   if (assets && assets.trees.length) {
-    const treeSpots = [[-8.5, 6.5], [8, 7], [-9, -7.5]];
-    for (const [x, z] of treeSpots) {
-      const t = assets.trees[0].clone(true);
+    const treeSpots = [
+      [-9, 6], [7.5, 7.5], [-9.5, -6], [9, -2.5], [3, 9.5], [-3, 9],
+    ];
+    treeSpots.forEach(([x, z], i) => {
+      const t = assets.trees[i % assets.trees.length].clone(true);
       prepModel(t);
-      t.scale.setScalar(0.55);
+      t.scale.setScalar(0.5 + rand() * 0.2);
       t.position.set(x, 0.05, z);
       t.rotation.y = rand() * Math.PI * 2;
       g.add(t);
       colliders.push({ x: cx + x, z: cz + z, r: 0.7 });
-    }
+    });
   }
+
+  // ---- med bay (SE interior) ----
+  const med = { x: 7, z: -6.5 };
+  const medX = cx + med.x, medZ = cz + med.z;
+  const medMat = new THREE.MeshStandardMaterial({ color: 0xe8ecf2, roughness: 0.35, metalness: 0.4 });
+  const medAccent = new THREE.MeshStandardMaterial({ color: 0xff4455, emissive: 0xff2233, emissiveIntensity: 1.8 });
+  const medDark = new THREE.MeshStandardMaterial({ color: 0x2a3140, roughness: 0.6, metalness: 0.5 });
+
+  // floor pad + glowing border
+  const pad = new THREE.Mesh(new THREE.BoxGeometry(5, 0.1, 5), medMat);
+  pad.position.set(med.x, 0.05, med.z);
+  pad.receiveShadow = true;
+  g.add(pad);
+  const padEdge = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.04, 5.2), glowMat);
+  padEdge.position.set(med.x, 0.02, med.z);
+  g.add(padEdge);
+  const padTop = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.02, 4.8), medMat);
+  padTop.position.set(med.x, 0.11, med.z);
+  g.add(padTop);
+
+  // med bed
+  const bedG = new THREE.Group();
+  bedG.position.set(med.x - 1.1, 0, med.z - 1.2);
+  bedG.rotation.y = 0.35;
+  const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.35, 2.2), medDark);
+  bedFrame.position.y = 0.35;
+  bedFrame.castShadow = true;
+  const mattress = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.18, 2.05), new THREE.MeshStandardMaterial({ color: 0xf4f6f8, roughness: 0.9 }));
+  mattress.position.y = 0.6;
+  const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.1, 0.4), mattress.material);
+  pillow.position.set(0, 0.72, -0.75);
+  bedG.add(bedFrame, mattress, pillow);
+  g.add(bedG);
+  colliders.push({ x: medX - 1.0, z: medZ - 1.0, r: 1.2 });
+
+  // med cabinet with red-cross emblem
+  const cab = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.7, 0.55), medMat);
+  cab.position.set(med.x + 1.5, 0.85, med.z - 1.3);
+  cab.castShadow = true;
+  g.add(cab);
+  const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.5, 0.03), medAccent);
+  crossV.position.set(med.x + 1.5, 1.15, med.z - 1.01);
+  const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.16, 0.03), medAccent);
+  crossH.position.set(med.x + 1.5, 1.15, med.z - 1.01);
+  g.add(crossV, crossH);
+  colliders.push({ x: medX + 1.5, z: medZ - 1.3, r: 0.8 });
+
+  // IV stand
+  const ivPole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.9, 8), darkMat);
+  ivPole.position.set(med.x + 0.2, 0.95, med.z - 1.9);
+  const ivBag = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.28, 0.1), new THREE.MeshStandardMaterial({ color: 0xaaddff, transparent: true, opacity: 0.6 }));
+  ivBag.position.set(med.x + 0.2, 1.85, med.z - 1.9);
+  g.add(ivPole, ivBag);
+
+  // status screen
+  const medScreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.1, 0.6),
+    new THREE.MeshStandardMaterial({ color: 0x0a2018, emissive: 0x2affa0, emissiveIntensity: 1.4, roughness: 0.2 })
+  );
+  medScreen.position.set(med.x - 1.6, 1.9, med.z + 0.6);
+  medScreen.rotation.y = Math.PI * 0.82;
+  medScreen.rotation.x = -0.25;
+  g.add(medScreen);
+  const medPost = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 1.9, 8), darkMat);
+  medPost.position.set(med.x - 1.6, 0.95, med.z + 0.6);
+  g.add(medPost);
+
+  // soft clinical light
+  const medLight = new THREE.PointLight(0xcfe8ff, 14, 14, 1.8);
+  medLight.position.set(med.x, 3.4, med.z);
+  g.add(medLight);
 
   // supply crates
   const crateSpots = [[-5.5, 4.5], [5.8, 3.2], [-4.2, -6.5]];
@@ -702,6 +768,7 @@ function buildHabitat(scene, pickups, assets) {
     doorT: 0,
     colliders,
     spawn: { x: 0, z: 5 },
+    medbay: { x: medX, z: medZ, r: 3.4 },
   };
 }
 

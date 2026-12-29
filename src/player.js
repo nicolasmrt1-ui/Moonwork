@@ -54,6 +54,7 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, characterS
   // ---- rigged character model (GLB/FBX) ----
   let model = null, mixer = null, actions = {};
   const resolved = {};
+  let currentAnim = null;
 
   if (characterScene) {
     model = skeletonClone(characterScene);
@@ -136,7 +137,6 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, characterS
     impact: 0,   // landing impact speed, consumed by main each frame
   };
   let lastJump = -1;
-  let currentAnim = null;
 
   function playAnim(name, fade = 0.18) {
     const next = actions[name];
