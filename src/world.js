@@ -1,0 +1,786 @@
+import * as THREE from 'three';
+
+// ---------- seeded RNG + value noise ----------
+function mulberry32(seed) {
+  return function () {
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function makeNoise2D(seed = 1) {
+  const rand = mulberry32(seed);
+  const p = [...Array(256).keys()];
+  for (let i = 255; i > 0; i--) {
+    const j = (rand() * (i + 1)) | 0;
+    [p[i], p[j]] = [p[j], p[i]];
+  }
+  const perm = new Uint8Array(512);
+  for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
+  const val = (ix, iy) => perm[(perm[ix & 255] + iy) & 255] / 255;
+  const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+  return function noise(x, y) {
+    const X = Math.floor(x), Y = Math.floor(y);
+    const xf = x - X, yf = y - Y;
+    const u = fade(xf), v = fade(yf);
+    const a = val(X, Y), b = val(X + 1, Y), c = val(X, Y + 1), d = val(X + 1, Y + 1);
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; // 0..1
+  };
+}
+
+function fbm(noise, x, y, octaves = 4, lac = 2, gain = 0.5) {
+  let amp = 1, freq = 1, sum = 0, norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    sum += noise(x * freq, y * freq) * amp;
+    norm += amp;
+    amp *= gain; freq *= lac;
+  }
+  return sum / norm;
+}
+
+const n1 = makeNoise2D(1337);
+const n2 = makeNoise2D(9001);
+const n3 = makeNoise2D(4242);
+
+// ---------- terrain height function (shared by mesh + gameplay) ----------
+const CRATERS = [];
+{
+  const rand = mulberry32(77);
+  for (let i = 0; i < 45; i++) {
+    const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * 950;
+    CRATERS.push({
+      x: Math.cos(a) * r, z: Math.sin(a) * r,
+      radius: 14 + rand() * 55,
+      depth: 3 + rand() * 9,
+    });
+  }
+}
+
+function heightRaw(x, z) {
+  let h = (fbm(n1, x * 0.004, z * 0.004) - 0.5) * 46;      // rolling dunes
+  h += (fbm(n2, x * 0.02, z * 0.02) - 0.5) * 7;             // detail
+  h += Math.sin(x * 0.0015) * Math.cos(z * 0.0018) * 8;     // broad swells
+  for (const c of CRATERS) {
+    const dx = x - c.x, dz = z - c.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < c.radius * c.radius) {
+      const t = 1 - Math.sqrt(d2) / c.radius;
+      h -= c.depth * t * t * (3 - 2 * t); // smooth crater bowl
+    }
+  }
+  return h;
+}
+
+// flatten a pad under the habitat dome (inner 10u flat, blend out to 18u)
+const HAB_PAD_H = heightRaw(0, 0);
+export function heightAt(x, z) {
+  const h = heightRaw(x, z);
+  const d = Math.hypot(x, z);
+  if (d >= 18) return h;
+  const t = Math.min(1, Math.max(0, (d - 10) / 8));
+  const w = 1 - t * t * (3 - 2 * t);
+  return h * (1 - w) + HAB_PAD_H * w;
+}
+
+// ---------- procedural Earth texture ----------
+function makeEarthTexture() {
+  const W = 512, H = 256;
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  const img = ctx.createImageData(W, H);
+  const cont = makeNoise2D(555);
+  const det = makeNoise2D(556);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const u = x / W, v = y / H;
+      const e = fbm(cont, u * 6, v * 6, 5);
+      const d = fbm(det, u * 18, v * 18, 3);
+      const i = (y * W + x) * 4;
+      const polar = Math.abs(v - 0.5) * 2;
+      if (polar > 0.86 || e < 0.46) {
+        // ocean, deeper = darker
+        const depth = Math.min(1, (0.46 - e) * 6);
+        img.data[i] = 10 + depth * 10;
+        img.data[i + 1] = 40 + depth * 20;
+        img.data[i + 2] = 110 + depth * 60;
+      } else {
+        // land: greens/tans/browns by detail noise
+        const g = Math.min(1, Math.max(0, (e - 0.46) * 4));
+        img.data[i] = 60 + d * 80 + g * 40;
+        img.data[i + 1] = 110 + d * 60;
+        img.data[i + 2] = 50 + d * 30;
+      }
+      if (polar > 0.8) { // ice caps blend
+        const k = Math.min(1, (polar - 0.8) / 0.08);
+        img.data[i] = img.data[i] * (1 - k) + 235 * k;
+        img.data[i + 1] = img.data[i + 1] * (1 - k) + 240 * k;
+        img.data[i + 2] = img.data[i + 2] * (1 - k) + 245 * k;
+      }
+      img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function makeCloudTexture() {
+  const W = 512, H = 256;
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  const img = ctx.createImageData(W, H);
+  const cl = makeNoise2D(777);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const u = x / W, v = y / H;
+      const c = fbm(cl, u * 8, v * 8, 4);
+      const i = (y * W + x) * 4;
+      const a = c > 0.58 ? Math.min(1, (c - 0.58) * 6) : 0;
+      img.data[i] = 255; img.data[i + 1] = 255; img.data[i + 2] = 255;
+      img.data[i + 3] = a * 200;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// ---------- sky: stars, Earth, atmosphere ----------
+function buildSky(camera) {
+  const sky = new THREE.Group();
+  sky.name = 'sky';
+
+  // stars
+  const starCount = 2500;
+  const pos = new Float32Array(starCount * 3);
+  const col = new Float32Array(starCount * 3);
+  const rand = mulberry32(2024);
+  for (let i = 0; i < starCount; i++) {
+    // random point on sphere shell
+    const u = rand() * 2 - 1, th = rand() * Math.PI * 2;
+    const s = Math.sqrt(1 - u * u), r = 3800;
+    pos[i * 3] = s * Math.cos(th) * r;
+    pos[i * 3 + 1] = u * r;
+    pos[i * 3 + 2] = s * Math.sin(th) * r;
+    const b = 0.5 + rand() * 0.5;
+    const warm = rand() * 0.3;
+    col[i * 3] = b; col[i * 3 + 1] = b * (1 - warm * 0.4); col[i * 3 + 2] = b * (1 - warm);
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  starGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
+    size: 2.2, vertexColors: true, sizeAttenuation: false,
+    transparent: true, opacity: 0.9, depthWrite: false, fog: false,
+  }));
+  stars.frustumCulled = false;
+  sky.add(stars);
+
+  // Earth — big in the sky, positioned so exiting the habitat door (-Z) frames it
+  const earthGroup = new THREE.Group();
+  earthGroup.position.set(0, 430, -2400);
+  earthGroup.rotation.z = 0.25;
+  const earth = new THREE.Mesh(
+    new THREE.SphereGeometry(460, 48, 32),
+    new THREE.MeshStandardMaterial({
+      map: makeEarthTexture(), roughness: 0.9, metalness: 0,
+      fog: false,
+      emissive: 0x0a1a33, emissiveIntensity: 0.7, // keep night side visible
+    })
+  );
+  earth.frustumCulled = false;
+  earthGroup.add(earth);
+
+  const clouds = new THREE.Mesh(
+    new THREE.SphereGeometry(478, 48, 32),
+    new THREE.MeshLambertMaterial({
+      map: makeCloudTexture(), transparent: true, depthWrite: false, fog: false,
+    })
+  );
+  clouds.frustumCulled = false;
+  earthGroup.add(clouds);
+
+  // atmosphere rim
+  const atmo = new THREE.Mesh(
+    new THREE.SphereGeometry(514, 32, 24),
+    new THREE.ShaderMaterial({
+      transparent: true, side: THREE.BackSide, depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        varying vec3 vN; varying vec3 vP;
+        void main(){ vN = normalize(normalMatrix * normal); vP = (modelViewMatrix * vec4(position,1.)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
+      fragmentShader: `
+        varying vec3 vN; varying vec3 vP;
+        void main(){ float f = pow(1.0 - abs(dot(normalize(vN), normalize(-vP))), 2.5); gl_FragColor = vec4(0.35, 0.65, 1.0, 1.0) * f * 1.4; }`,
+    })
+  );
+  atmo.frustumCulled = false;
+  earthGroup.add(atmo);
+
+  sky.add(earthGroup);
+  camera.add(sky);
+  return { sky, earth, clouds };
+}
+
+// ---------- lights ----------
+function buildLights(scene, playerPos) {
+  const sun = new THREE.DirectionalLight(0xfff2dd, 2.4);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.near = 10;
+  sun.shadow.camera.far = 800;
+  const S = 70;
+  sun.shadow.camera.left = -S; sun.shadow.camera.right = S;
+  sun.shadow.camera.top = S; sun.shadow.camera.bottom = -S;
+  sun.shadow.bias = -0.0004;
+  scene.add(sun, sun.target);
+
+  const ambient = new THREE.AmbientLight(0x334466, 0.25);
+  const hemi = new THREE.HemisphereLight(0x8899bb, 0x221133, 0.3);
+  // earthshine: faint blue fill from the Earth direction
+  const earthshine = new THREE.DirectionalLight(0x5577ff, 0.18);
+  earthshine.position.set(0, 430, -2400);
+  scene.add(ambient, hemi, earthshine);
+  return { sun, ambient, hemi, earthshine };
+}
+
+// ---------- terrain mesh ----------
+function buildTerrain() {
+  const SIZE = 2400, SEG = 300;
+  const geo = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG);
+  geo.rotateX(-Math.PI / 2);
+  const posAttr = geo.attributes.position;
+  const colors = new Float32Array(posAttr.count * 3);
+  const cA = new THREE.Color(0x8a8a92), cB = new THREE.Color(0x6f6f78), cC = new THREE.Color(0x9a9aa2);
+  const tmp = new THREE.Color();
+  for (let i = 0; i < posAttr.count; i++) {
+    const x = posAttr.getX(i), z = posAttr.getZ(i);
+    const h = heightAt(x, z);
+    posAttr.setY(i, h);
+    // grey variation + darker low spots
+    const n = fbm(n3, x * 0.01, z * 0.01, 3);
+    tmp.copy(cA).lerp(cB, n).lerp(cC, Math.min(1, Math.max(0, (h + 20) / 60)));
+    colors[i * 3] = tmp.r; colors[i * 3 + 1] = tmp.g; colors[i * 3 + 2] = tmp.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.95, metalness: 0.02,
+  }));
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+// ---------- scattered GLB rocks, trees, base props ----------
+function prepModel(scene, { shadow = true } = {}) {
+  scene.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = shadow;
+      o.receiveShadow = true;
+    }
+  });
+  return scene;
+}
+
+function scatterModels(scene, templates, count, opts, colliders, avoid) {
+  const rand = mulberry32(opts.seed);
+  const up = new THREE.Vector3(0, 1, 0);
+  const q = new THREE.Quaternion();
+  let placed = 0, guard = 0;
+  while (placed < count && guard++ < count * 30) {
+    const a = rand() * Math.PI * 2;
+    const r = opts.minR + Math.sqrt(rand()) * (opts.maxR - opts.minR);
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (avoid && avoid(x, z)) continue;
+    const tpl = templates[(rand() * templates.length) | 0];
+    const inst = tpl.clone(true);
+    prepModel(inst);
+    const s = opts.scale[0] + rand() * (opts.scale[1] - opts.scale[0]);
+    inst.scale.setScalar(s);
+    q.setFromAxisAngle(up, rand() * Math.PI * 2);
+    inst.quaternion.copy(q);
+    inst.position.set(x, heightAt(x, z) - opts.sink * s, z);
+    scene.add(inst);
+    if (opts.colliderR) colliders.push({ x, z, r: opts.colliderR * s });
+    placed++;
+  }
+  return placed;
+}
+
+function buildScatter(scene, assets, colliders) {
+  const avoidHabitat = (x, z) => {
+    const d = Math.hypot(x, z);
+    if (d < 24) return true;
+    // keep the door corridor (-Z) clear
+    if (Math.abs(x) < 5 && z < -10) return true;
+    return false;
+  };
+  const avoidStations = (x, z) =>
+    colliders.some((c) => c.station && Math.hypot(x - c.x, z - c.z) < 18);
+
+  // rocks — two passes: singles + clusters
+  scatterModels(scene, assets.rocks.slice(0, 2), 70, {
+    seed: 11, minR: 22, maxR: 1050, scale: [0.7, 2.6], sink: 0.15, colliderR: 0.9,
+  }, colliders, avoidHabitat);
+  scatterModels(scene, assets.rocks.slice(2), 26, {
+    seed: 22, minR: 22, maxR: 1000, scale: [1.2, 3.2], sink: 0.2, colliderR: 1.6,
+  }, colliders, (x, z) => avoidHabitat(x, z) || avoidStations(x, z));
+
+  // trees
+  scatterModels(scene, assets.trees, 55, {
+    seed: 33, minR: 26, maxR: 1000, scale: [0.9, 1.9], sink: 0.05, colliderR: 0.7,
+  }, colliders, (x, z) => avoidHabitat(x, z) || avoidStations(x, z));
+
+  // base outpost props near the habitat (not in the door corridor)
+  const outpost = new THREE.Group();
+  scene.add(outpost);
+  const put = (model, x, z, ry = 0, s = 1) => {
+    const inst = model.clone(true);
+    prepModel(inst);
+    inst.position.set(x, heightAt(x, z) - 0.1, z);
+    inst.rotation.y = ry;
+    inst.scale.setScalar(s);
+    outpost.add(inst);
+    return inst;
+  };
+  put(assets.props.lander, 20, -18, 2.2, 1.4);       // lander to the east of the door view
+  put(assets.props.solar, -16, -24, 0.4);
+  put(assets.props.solar, -13.5, -25.5, 0.9);
+  put(assets.props.solar, -11, -22.5, 1.3);
+  put(assets.props.turbine, 26, 12, -0.8, 1.1);
+  put(assets.props.turbine, -24, 14, 2.4, 0.9);
+  colliders.push(
+    { x: 20, z: -18, r: 4.5 }, { x: -14.75, z: -24.75, r: 2.6 },
+    { x: 26, z: 12, r: 2.2 }, { x: -24, z: 14, r: 2.0 },
+  );
+}
+
+// ---------- oxygen stations ----------
+function buildStations(scene) {
+  const stations = [];
+  const rand = mulberry32(808);
+  const spots = [];
+  // spread 3 stations across the map, away from spawn
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + 0.7;
+    const r = 350 + i * 220;
+    spots.push({ x: Math.cos(a) * r, z: Math.sin(a) * r });
+  }
+  for (const p of spots) {
+    const g = new THREE.Group();
+    const y = heightAt(p.x, p.z);
+    g.position.set(p.x, y, p.z);
+
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(4, 24, 16, 0, Math.PI * 2, 0, Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: 0xb8c4d0, roughness: 0.4, metalness: 0.6 })
+    );
+    dome.castShadow = true;
+    g.add(dome);
+
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(4.3, 0.18, 8, 40),
+      new THREE.MeshStandardMaterial({ color: 0x33ccff, emissive: 0x22aaff, emissiveIntensity: 1.6 })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.15;
+    g.add(ring);
+
+    const beacon = new THREE.Mesh(
+      new THREE.SphereGeometry(0.35, 12, 8),
+      new THREE.MeshStandardMaterial({ color: 0x66ddff, emissive: 0x33ccff, emissiveIntensity: 3 })
+    );
+    beacon.position.y = 5.2;
+    g.add(beacon);
+
+    const light = new THREE.PointLight(0x44ccff, 12, 30, 1.8);
+    light.position.y = 3;
+    g.add(light);
+
+    scene.add(g);
+    stations.push({ pos: new THREE.Vector3(p.x, y, p.z), group: g, ring, beacon, light });
+  }
+  return stations;
+}
+
+// ---------- collectibles ----------
+function makePickup(kind, x, z) {
+  const group = new THREE.Group();
+  let mesh;
+  if (kind === 'crystal') {
+    mesh = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.55, 0),
+      new THREE.MeshStandardMaterial({ color: 0xcc66ff, emissive: 0x9933ff, emissiveIntensity: 1.8, roughness: 0.2 })
+    );
+  } else if (kind === 'medkit') {
+    mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.6, 0.45, 0.6),
+      new THREE.MeshStandardMaterial({ color: 0xf2f4f8, roughness: 0.5 })
+    );
+    const crossMat = new THREE.MeshStandardMaterial({ color: 0xff3333, emissive: 0xcc0000, emissiveIntensity: 1.2 });
+    const c1 = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.1, 0.12), crossMat);
+    const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.4), crossMat);
+    c1.position.y = 0.26; c2.position.y = 0.26;
+    mesh.add(c1, c2);
+  } else if (kind === 'fuel') {
+    mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.55, 0.7, 0.35),
+      new THREE.MeshStandardMaterial({ color: 0xffaa33, emissive: 0xff8800, emissiveIntensity: 1.6, roughness: 0.4, metalness: 0.3 })
+    );
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.08, 0.15, 8),
+      new THREE.MeshStandardMaterial({ color: 0x554433, roughness: 0.6 })
+    );
+    cap.position.y = 0.42;
+    mesh.add(cap);
+  } else {
+    mesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.35, 0.35, 0.9, 10),
+      new THREE.MeshStandardMaterial({ color: 0x66eeff, emissive: 0x22ccff, emissiveIntensity: 1.8, roughness: 0.3 })
+    );
+  }
+  mesh.castShadow = true;
+  group.add(mesh);
+  group.position.set(x, heightAt(x, z) + 1.1, z);
+  return group;
+}
+
+function buildPickups(scene) {
+  const rand = mulberry32(60606);
+  const pickups = [];
+  const place = (kind, count) => {
+    for (let i = 0; i < count; i++) {
+      const a = rand() * Math.PI * 2, r = 20 + Math.sqrt(rand()) * 1000;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const g = makePickup(kind, x, z);
+      scene.add(g);
+      pickups.push({ kind, mesh: g, active: true, timer: 0, baseY: g.position.y });
+    }
+  };
+  place('crystal', 40);
+  place('o2', 25);
+  place('fuel', 22);
+  place('medkit', 15);
+  return pickups;
+}
+
+// ---------- habitat biodome ----------
+function buildHabitat(scene, pickups, assets) {
+  const cx = 0, cz = 0;
+  const gy = heightAt(cx, cz);
+  const R = 14;
+  const DOOR_HALF = 0.14; // radians — door faces -Z (toward Earth)
+  const colliders = [];
+
+  const g = new THREE.Group();
+  g.position.set(cx, gy, cz);
+  scene.add(g);
+
+  // glass dome
+  const glass = new THREE.Mesh(
+    new THREE.SphereGeometry(R, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2),
+    new THREE.MeshPhongMaterial({
+      color: 0xa8dcff, transparent: true, opacity: 0.13,
+      side: THREE.DoubleSide, depthWrite: false,
+    })
+  );
+  glass.renderOrder = 3;
+  g.add(glass);
+
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0xd8622a, roughness: 0.45, metalness: 0.75 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x3a3f4a, roughness: 0.6, metalness: 0.5 });
+  const glowMat = new THREE.MeshStandardMaterial({ color: 0x66eeff, emissive: 0x33ccff, emissiveIntensity: 2.2 });
+
+  // vertical ribs only — no horizontal rings (they read as floors)
+
+  // vertical ribs — skip the door sector
+  const ribGeo = new THREE.TorusGeometry(R - 0.05, 0.14, 8, 48, Math.PI);
+  const up = new THREE.Vector3(0, 1, 0);
+  for (let k = 0; k < 12; k++) {
+    const a = (k / 12) * Math.PI * 2;
+    let da = Math.abs(a - Math.PI) % (Math.PI * 2);
+    if (da > Math.PI) da = Math.PI * 2 - da;
+    if (da < DOOR_HALF + 0.05) continue;
+    const rib = new THREE.Mesh(ribGeo, frameMat);
+    const d = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+    const m = new THREE.Matrix4().makeBasis(d, up, new THREE.Vector3().crossVectors(d, up));
+    rib.quaternion.setFromRotationMatrix(m);
+    g.add(rib);
+  }
+
+  // door frame (posts + lintel + glow strips) at a = PI -> (0, -R) i.e. -Z
+  for (const s of [-1, 1]) {
+    const a = Math.PI + s * DOOR_HALF;
+    const px = Math.sin(a) * (R - 0.4), pz = Math.cos(a) * (R - 0.4);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 3.4, 10), frameMat);
+    post.position.set(px, 1.7, pz);
+    post.castShadow = true;
+    g.add(post);
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.07, 3.0, 0.07), glowMat);
+    strip.position.set(px * 1.015, 1.6, pz * 1.015);
+    g.add(strip);
+    colliders.push({ x: cx + px, z: cz + pz, r: 0.45 });
+  }
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.4, 0.55), frameMat);
+  lintel.position.set(0, 3.45, -R + 0.45);
+  lintel.castShadow = true;
+  g.add(lintel);
+  const lintelGlow = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.08, 0.06), glowMat);
+  lintelGlow.position.set(0, 3.2, -R + 0.16);
+  g.add(lintelGlow);
+
+  // sliding airlock door (animates open when player approaches)
+  const door = new THREE.Mesh(
+    new THREE.BoxGeometry(3.7, 2.9, 0.14),
+    new THREE.MeshStandardMaterial({ color: 0x9fb4c8, roughness: 0.35, metalness: 0.8 })
+  );
+  door.position.set(0, 1.5, -R + 0.5);
+  door.castShadow = true;
+  g.add(door);
+  const doorStripe = new THREE.Mesh(new THREE.BoxGeometry(3.7, 0.12, 0.16), glowMat);
+  doorStripe.position.set(0, 2.2, 0);
+  door.add(doorStripe);
+
+  // interior floor is the regolith itself — no deck
+
+  // hanging light fixtures
+  const fixtureMat = new THREE.MeshStandardMaterial({ color: 0xfff2cc, emissive: 0xffe0a0, emissiveIntensity: 2.4 });
+  for (const [fx, fz] of [[0, 0], [-5, 4], [5, -3]]) {
+    const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 3.4, 6), darkMat);
+    cable.position.set(fx, 8.3, fz);
+    g.add(cable);
+    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.65, 0.25, 12), fixtureMat);
+    lamp.position.set(fx, 6.6, fz);
+    g.add(lamp);
+  }
+
+  // mission console
+  const console_ = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.9, 0.7), darkMat);
+  console_.position.set(-6.5, 0.53, -4);
+  console_.rotation.y = 0.5;
+  console_.castShadow = true;
+  g.add(console_);
+  const screen = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.8, 0.9),
+    new THREE.MeshStandardMaterial({ color: 0x0a2a3a, emissive: 0x1899cc, emissiveIntensity: 1.2, roughness: 0.2 })
+  );
+  screen.position.set(-6.1, 1.35, -3.7);
+  screen.rotation.set(-0.4, 0.5, 0);
+  g.add(screen);
+  colliders.push({ x: -6.5, z: -4, r: 1.3 });
+
+  // warm interior light (life support)
+  const innerLight = new THREE.PointLight(0xffd9a0, 35, 55, 1.7);
+  innerLight.position.set(0, 7, 0);
+  g.add(innerLight);
+
+  // ---- planters + instanced plants ----
+  const rand = mulberry32(999);
+  const spots = [];
+  let guard = 0;
+  while (spots.length < 12 && guard++ < 400) {
+    const a = rand() * Math.PI * 2, r = 3.5 + rand() * 8.5;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (Math.abs(x) < 2.2 && z < -1) continue;          // keep door path clear
+    if (spots.every((s) => Math.hypot(s.x - x, s.z - z) > 3)) spots.push({ x, z });
+  }
+  // a few plants outside the door
+  const outside = [[-2.5, -17], [2.8, -19], [-3.5, -22], [1.8, -24]];
+  for (const [x, z] of outside) spots.push({ x, z, outside: true });
+
+  const potGeo = new THREE.CylinderGeometry(0.55, 0.42, 0.55, 10);
+  const potMat = new THREE.MeshStandardMaterial({ color: 0xa05a30, roughness: 0.85 });
+  const potInst = new THREE.InstancedMesh(potGeo, potMat, spots.length);
+  potInst.castShadow = true;
+
+  const plantsPer = 4;
+  const stemGeo = new THREE.CylinderGeometry(0.03, 0.05, 0.9, 6);
+  const leafGeo = new THREE.ConeGeometry(0.26, 0.75, 6);
+  const stemMat = new THREE.MeshStandardMaterial({ color: 0x3f7a34, roughness: 0.9 });
+  const leafMat = new THREE.MeshStandardMaterial({ color: 0x54a844, roughness: 0.85 });
+  const stemInst = new THREE.InstancedMesh(stemGeo, stemMat, spots.length * plantsPer);
+  const leafInst = new THREE.InstancedMesh(leafGeo, leafMat, spots.length * plantsPer * 3);
+  stemInst.castShadow = true; leafInst.castShadow = true;
+
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  const v = new THREE.Vector3(), sc = new THREE.Vector3(1, 1, 1);
+  const cGreen = new THREE.Color();
+  let si = 0, li = 0;
+
+  spots.forEach((s, i) => {
+    const wx = s.x, wz = s.z;
+    const wy = s.outside ? heightAt(wx, wz) : gy;
+    const px = wx, pz = wz;
+    const py = (s.outside ? wy - gy : 0) + 0.33; // local Y relative to habitat group
+
+    e.set(0, rand() * Math.PI, 0); q.setFromEuler(e);
+    v.set(px, py, pz); sc.set(1, 1, 1);
+    m.compose(v, q, sc); potInst.setMatrixAt(i, m);
+
+    for (let j = 0; j < plantsPer; j++) {
+      const ox = (rand() - 0.5) * 0.7, oz = (rand() - 0.5) * 0.7;
+      const px2 = px + ox, pz2 = pz + oz;
+      const py2 = py + 0.28;
+      e.set((rand() - 0.5) * 0.25, rand() * Math.PI, (rand() - 0.5) * 0.25);
+      q.setFromEuler(e);
+      v.set(px2, py2 + 0.42, pz2); sc.set(0.8 + rand() * 0.5, 0.8 + rand() * 0.7, 0.8 + rand() * 0.5);
+      m.compose(v, q, sc); stemInst.setMatrixAt(si, m);
+      cGreen.setHSL(0.32 + rand() * 0.06, 0.55, 0.3 + rand() * 0.2);
+      stemInst.setColorAt(si, cGreen);
+      si++;
+      for (let l = 0; l < 3; l++) {
+        const la = rand() * Math.PI * 2;
+        e.set(0.7 + rand() * 0.4, la, 0, 'YXZ');
+        q.setFromEuler(e);
+        v.set(px2 + Math.cos(la) * 0.18, py2 + 0.75 + rand() * 0.3, pz2 + Math.sin(la) * 0.18);
+        const ls = 0.7 + rand() * 0.6;
+        sc.set(ls, ls, ls);
+        m.compose(v, q, sc); leafInst.setMatrixAt(li, m);
+        leafInst.setColorAt(li, cGreen);
+        li++;
+      }
+    }
+
+    if (!s.outside) colliders.push({ x: cx + px, z: cz + pz, r: 0.95 });
+  });
+  potInst.instanceMatrix.needsUpdate = true;
+  stemInst.instanceMatrix.needsUpdate = true;
+  leafInst.instanceMatrix.needsUpdate = true;
+  if (stemInst.instanceColor) stemInst.instanceColor.needsUpdate = true;
+  if (leafInst.instanceColor) leafInst.instanceColor.needsUpdate = true;
+  g.add(potInst, stemInst, leafInst);
+
+  // a few small trees inside the dome
+  if (assets && assets.trees.length) {
+    const treeSpots = [[-8.5, 6.5], [8, 7], [-9, -7.5]];
+    for (const [x, z] of treeSpots) {
+      const t = assets.trees[0].clone(true);
+      prepModel(t);
+      t.scale.setScalar(0.55);
+      t.position.set(x, 0.05, z);
+      t.rotation.y = rand() * Math.PI * 2;
+      g.add(t);
+      colliders.push({ x: cx + x, z: cz + z, r: 0.7 });
+    }
+  }
+
+  // supply crates
+  const crateSpots = [[-5.5, 4.5], [5.8, 3.2], [-4.2, -6.5]];
+  for (const [x, z] of crateSpots) {
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.3, 1.3), darkMat);
+    crate.position.set(x, 0.72, z);
+    crate.rotation.y = rand() * Math.PI;
+    crate.castShadow = true;
+    g.add(crate);
+    colliders.push({ x: cx + x, z: cz + z, r: 1.0 });
+  }
+
+  // starter O2 canisters inside the habitat
+  for (const [x, z] of [[-2.4, 4.8], [2.6, 4.2]]) {
+    const pk = makePickup('o2', x, z);
+    // makePickup uses world-space heightAt — but g is offset by gy; positions inside
+    // the flattened pad equal HAB_PAD_H anyway, and makePickup adds +1.1 — but it
+    // returns a group positioned in WORLD coords; habitat group children use LOCAL.
+    // These pickups go to the scene via `pickups`, not `g`, so keep world coords:
+    pk.position.y = heightAt(x, z) + 1.1;
+    scene.add(pk);
+    pickups.push({ kind: 'o2', mesh: pk, active: true, timer: 0, baseY: pk.position.y });
+  }
+
+  return {
+    group: g,
+    R, cx, cz,
+    doorHalf: DOOR_HALF,
+    door,
+    doorT: 0,
+    colliders,
+    spawn: { x: 0, z: 5 },
+  };
+}
+
+// ---------- public API ----------
+export function createWorld(scene, camera, assets) {
+  const terrain = buildTerrain();
+  scene.add(terrain);
+  const stations = buildStations(scene);
+  const pickups = buildPickups(scene);
+  const habitat = buildHabitat(scene, pickups, assets);
+
+  const colliders = [
+    ...stations.map((s) => ({ x: s.pos.x, z: s.pos.z, r: 4.6, station: true })),
+    ...habitat.colliders,
+  ];
+  buildScatter(scene, assets, colliders);
+  const sky = buildSky(camera);
+  const lights = buildLights(scene);
+
+  let doorUnlocked = false;
+
+  return {
+    heightAt,
+    stations,
+    pickups,
+    habitat,
+    colliders,
+    spawn: habitat.spawn,
+    earth: sky.earth,
+    clouds: sky.clouds,
+    lights,
+    setDoorUnlocked(v) { doorUnlocked = v; },
+    isDoorUnlocked() { return doorUnlocked; },
+
+    update(dt, t, playerPos) {
+      // sun orbit -> day/night cycle (~4 min full cycle)
+      const ang = t * 0.022;
+      const elev = Math.sin(ang) * 0.9 + 0.15;             // -0.75..1.05
+      const az = t * 0.008;
+      const sunDir = new THREE.Vector3(
+        Math.cos(az) * Math.cos(elev * 1.2),
+        Math.sin(elev * 1.2),
+        Math.sin(az) * Math.cos(elev * 1.2)
+      ).normalize();
+      const { sun, ambient, hemi } = lights;
+      sun.position.copy(playerPos).addScaledVector(sunDir, 300);
+      sun.target.position.copy(playerPos);
+      const day = THREE.MathUtils.clamp(sunDir.y * 2.2, 0.02, 1);
+      sun.intensity = day * 2.6;
+      ambient.intensity = 0.06 + day * 0.2;
+      hemi.intensity = 0.08 + day * 0.25;
+      sun.castShadow = sunDir.y > 0.02;
+
+      // earth & clouds slow rotation
+      sky.earth.rotation.y += dt * 0.01;
+      sky.clouds.rotation.y += dt * 0.014;
+
+      // station beacons pulse
+      for (const s of stations) {
+        const p = 1.5 + Math.sin(t * 3 + s.pos.x) * 0.8;
+        s.beacon.material.emissiveIntensity = p * 2;
+        s.light.intensity = 8 + Math.sin(t * 3 + s.pos.z) * 5;
+      }
+
+      // sliding airlock door opens when player is near
+      {
+        const doorWorld = new THREE.Vector3(habitat.cx, habitat.group.position.y + 1.5, habitat.cz - habitat.R + 0.4);
+        const dd = playerPos.distanceTo(doorWorld);
+        const target = (dd < 5.5 && doorUnlocked) ? 1 : 0;
+        habitat.doorT += (target - habitat.doorT) * Math.min(1, dt * 4);
+        habitat.door.position.x = habitat.doorT * 3.8;
+      }
+
+      // pickups bob & spin; respawn logic handled in main via timer
+      for (const p of pickups) {
+        if (!p.active) continue;
+        p.mesh.rotation.y += dt * (p.kind === 'crystal' ? 1.8 : 0.9);
+        p.mesh.position.y = p.baseY + Math.sin(t * 2.2 + p.mesh.position.x) * 0.25;
+      }
+    },
+  };
+}
