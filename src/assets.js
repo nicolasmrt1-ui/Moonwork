@@ -3,10 +3,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 const loader = new GLTFLoader();
 const load = (url) => new Promise((res, rej) => loader.load(url, res, undefined, rej));
 
-// playable character skins (OpenGame character DB — rigged + animated GLBs)
+// playable character skins (Quaternius Animated Men/Women packs — CC0)
 const CHAR_FILES = [
-  'ivo_reed', 'venn_echo', 'joonho_paik', 'calvin_greaves',
-  'vex_takeda', 'svetlana_sokolova', 'beatriz_costa', 'vashka_soryx',
+  'man_suit', 'man_a', 'man_b', 'man_sleeves',
+  'woman', 'woman_tank', 'woman_casual', 'woman_dress',
 ];
 
 export async function loadAssets() {
