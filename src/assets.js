@@ -30,9 +30,7 @@ const BASE_FILES = [
 ];
 
 export async function loadAssets() {
-  const [robot, rogue, ...rest] = await Promise.all([
-    loadFBX('/assets/characters/Robot.fbx').catch(() => null),
-    load('/assets/characters/Rogue_Hooded.glb'),
+  const rest = await Promise.all([
     ...NATURE_FILES.map((f) => loadFBX(`/assets/nature/${f}.fbx`).catch(() => null)),
     ...ROCK_FILES.map((f) => load(`/assets/rocks/${f}.gltf`)),
     load('/assets/props/lander_A.gltf'),
@@ -52,16 +50,11 @@ export async function loadAssets() {
   const base = {};
   BASE_FILES.forEach((f, i) => { if (baseGltfs[i]) base[f] = baseGltfs[i].scene; });
 
-  // character skins — the 4 OpenGame GLBs; robot FBX / rogue GLB as fallbacks
+  // character skins — OpenGame GLBs
   const characters = CHAR_FILES.map((name, i) => {
     const g = charGltfs[i];
     return g ? { name, scene: g.scene, animations: g.animations || [] } : null;
   }).filter(Boolean);
-  if (!characters.length) {
-    characters.push(robot
-      ? { name: 'Unit-7', scene: robot, animations: robot.animations || [], kael: true }
-      : { name: 'Rogue', scene: rogue.scene, animations: rogue.animations || [] });
-  }
 
   // normalize CC0Tree FBX trees: ~3m tall, base at y=0, centered on x/z
   const trees = nature.map((fbx) => {

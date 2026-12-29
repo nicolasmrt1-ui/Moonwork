@@ -1,5 +1,19 @@
 import * as THREE from 'three';
 
+// ---------- Polyhaven CC0 textures ----------
+const texLoader = new THREE.TextureLoader();
+function loadTex(url, repeat) {
+  const t = texLoader.load(url);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(repeat, repeat);
+  t.anisotropy = 8;
+  return t;
+}
+const TERRAIN_DIFF = loadTex('/assets/textures/terrain_diff.jpg', 200);   // ~12m tiles over 2400m
+const TERRAIN_NOR = loadTex('/assets/textures/terrain_nor.jpg', 200);
+const TERRAIN_ROUGH = loadTex('/assets/textures/terrain_rough.jpg', 200);
+const SOIL_DIFF = loadTex('/assets/textures/soil_diff.jpg', 2);
+
 // ---------- seeded RNG + value noise ----------
 function mulberry32(seed) {
   return function () {
@@ -267,12 +281,14 @@ function buildTerrain() {
     // grey variation + darker low spots
     const n = fbm(n3, x * 0.01, z * 0.01, 3);
     tmp.copy(cA).lerp(cB, n).lerp(cC, Math.min(1, Math.max(0, (h + 20) / 60)));
-    colors[i * 3] = tmp.r; colors[i * 3 + 1] = tmp.g; colors[i * 3 + 2] = tmp.b;
+    // vertex colors act as a tint over the Polyhaven regolith texture — brighten to compensate
+    colors[i * 3] = tmp.r * 1.7; colors[i * 3 + 1] = tmp.g * 1.7; colors[i * 3 + 2] = tmp.b * 1.7;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.95, metalness: 0.02,
+    map: TERRAIN_DIFF, normalMap: TERRAIN_NOR, roughnessMap: TERRAIN_ROUGH,
+    vertexColors: true, roughness: 1.0, metalness: 0.02,
   }));
   mesh.receiveShadow = true;
   return mesh;
@@ -649,6 +665,12 @@ function buildHabitat(scene, pickups, assets) {
   const potInst = new THREE.InstancedMesh(potGeo, potMat, spots.length);
   potInst.castShadow = true;
 
+  // soil surface in each pot — Polyhaven dirt_floor
+  const soilGeo = new THREE.CircleGeometry(0.5, 20);
+  const soilMat = new THREE.MeshStandardMaterial({ map: SOIL_DIFF, roughness: 1 });
+  const soilInst = new THREE.InstancedMesh(soilGeo, soilMat, spots.length);
+  soilInst.receiveShadow = true;
+
   const plantsPer = 5;
   const MAXP = spots.length * plantsPer;
   const stemGeo = new THREE.CylinderGeometry(0.025, 0.05, 1, 5);
@@ -681,10 +703,11 @@ function buildHabitat(scene, pickups, assets) {
     if (color) mesh.setColorAt(idx, color);
   };
 
-  spots.forEach((s) => {
+  spots.forEach((s, i) => {
     const px = s.x, pz = s.z, py = 0.33;
     e.set(0, rand() * Math.PI, 0); q.setFromEuler(e);
-    v.set(px, py, pz); m.compose(v, q, one); potInst.setMatrixAt(spots.indexOf(s), m);
+    v.set(px, py, pz); m.compose(v, q, one); potInst.setMatrixAt(i, m);
+    place(soilInst, i, px, 0.605, pz, -Math.PI / 2, 0, 0, 1, 1, 1);
 
     for (let j = 0; j < plantsPer; j++) {
       const ox = (rand() - 0.5) * 0.75, oz = (rand() - 0.5) * 0.75;
@@ -728,7 +751,7 @@ function buildHabitat(scene, pickups, assets) {
 
     colliders.push({ x: cx + px, z: cz + pz, r: 0.95 });
   });
-  for (const inst of [potInst, stemInst, leafInst, headInst, bulbInst]) {
+  for (const inst of [potInst, soilInst, stemInst, leafInst, headInst, bulbInst]) {
     inst.instanceMatrix.needsUpdate = true;
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     g.add(inst);
