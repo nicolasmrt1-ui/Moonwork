@@ -295,6 +295,7 @@ addEventListener('keydown', (e) => {
     else if (skillMenuOpen) closeSkillMenu();
     else if (!suit && nearAirlock()) { autoSuitPrompted = true; openSuitMenu(); }
     else if (nearConsole()) openSkillMenu();
+    else if (abilitiesReady()) setCamo(!ABIL.camo.on);
   }
   if (e.code === 'Escape') {
     if (suitMenuOpen) closeSuitMenu();
