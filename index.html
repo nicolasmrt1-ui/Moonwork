@@ -16,17 +16,7 @@
             <label>HP</label>
             <div class="bar"><div id="hpfill"></div></div>
           </div>
-          <div class="meter">
-            <label>O₂</label>
-            <div class="bar"><div id="o2fill"></div></div>
-          </div>
-          <div class="meter">
-            <label>FUEL</label>
-            <div class="bar"><div id="fuelfill"></div></div>
-          </div>
-          <div id="suitname"></div>
         </div>
-        <div id="crystals">◆ 0</div>
       </div>
       <div id="crosshair">·</div>
       <div id="abilities">
@@ -34,56 +24,16 @@
         <div class="abil" id="abil-camo"><span class="key">E</span><span>CAMO</span><div class="cd" id="cd-camo"></div></div>
         <div class="abil" id="abil-hack"><span class="key">F</span><span>HACK</span><div class="cd" id="cd-hack"></div></div>
       </div>
-      <div id="prompt"></div>
       <div id="hint">WASD move · Shift sprint · Space jump / hold for jetpack · Q blink · E camo · F hack · Esc pause</div>
       <div id="jetpack">JETPACK</div>
-      <div id="vignette"></div>
       <div id="dmgflash"></div>
-    </div>
-
-    <!-- Skill tree -->
-    <div id="skillpanel" class="hidden">
-      <h2>SKILL TREE</h2>
-      <p class="sub">Spend ◆ crystals — found on the surface. Press the node's key to buy.</p>
-      <div id="skillnodes"></div>
-      <p class="sub" style="margin-top:14px">Press E or Esc to close</p>
-    </div>
-
-    <!-- Suit selection -->
-    <div id="suitpanel" class="hidden">
-      <h2>AIRLOCK — CHOOSE YOUR SUIT</h2>
-      <p class="sub">The base is pressurized. Pick a suit, then head out.</p>
-      <div class="suits">
-        <div class="suit" data-i="0">
-          <div class="swatch" style="background:#66ccff"></div>
-          <h3>SCOUT MK-I</h3>
-          <p>Balanced all-rounder</p>
-          <ul><li>Speed ×1.0</li><li>Fuel 100 · drain ×1.0</li><li>O₂ use ×1.0 · Jump ×1.0</li></ul>
-          <b>Press 1</b>
-        </div>
-        <div class="suit" data-i="1">
-          <div class="swatch" style="background:#ff9944"></div>
-          <h3>HAULER-9</h3>
-          <p>Slow, efficient, huge fuel tank</p>
-          <ul><li>Speed ×0.8</li><li>Fuel 160 · drain ×0.7</li><li>O₂ use ×0.8 · Jump ×0.9</li></ul>
-          <b>Press 2</b>
-        </div>
-        <div class="suit" data-i="2">
-          <div class="swatch" style="background:#ff5577"></div>
-          <h3>DARTER-X</h3>
-          <p>Fast and agile, but thirsty</p>
-          <ul><li>Speed ×1.18</li><li>Fuel 70 · drain ×1.35</li><li>O₂ use ×1.25 · Jump ×1.1</li></ul>
-          <b>Press 3</b>
-        </div>
-      </div>
-      <p class="sub" style="margin-top:14px">Press E or Esc to close</p>
     </div>
 
     <!-- Start / pause / death screens -->
     <div id="overlay">
       <div id="panel">
         <h1>MOONWORK</h1>
-        <p class="sub">Lunar survival · Earth is watching · you are KAEL “RIFT” VOSS</p>
+        <p class="sub">Lunar sandbox · Earth is watching</p>
         <p id="overlay-msg">Click to play</p>
         <div id="signs">
           <button class="sign sel" data-g="0">MALE</button>
@@ -101,9 +51,8 @@
         </div>
         <p class="sub" style="margin-top:10px">Pick a sign, then your operative — press 1–4 or click</p>
         <p class="controls">WASD move · Mouse look · Space jump / hold to jetpack · Shift sprint<br/>
-        At the airlock press <b>E</b> to choose a suit — the base is safe inside<br/>
-        Grab <span class="cyan">cyan canisters</span> for O₂ · stand near <span class="cyan">dome stations</span> to refill<br/>
-        Collect <span class="purple">purple crystals</span> · Don't run out of air</p>
+        <b>Q</b> blink · <b>E</b> camo · <b>F</b> hack · <b>Esc</b> pause<br/>
+        Bare moon — just you, your operative, and the regolith</p>
         <button id="start-btn">LAUNCH</button>
       </div>
     </div>
