@@ -22,20 +22,18 @@ const ANIM_PATTERNS = {
 };
 
 function buildJetpack() {
+  // thruster flames only — the pack itself is the Grab3D jetpack GLB
   const g = new THREE.Group();
-  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x8899aa, roughness: 0.4, metalness: 0.8 });
   const flameMat = new THREE.MeshBasicMaterial({
     color: 0xff8833, transparent: true, opacity: 0.9,
     blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
   });
   const flames = [];
-  for (const sx of [-0.14, 0.14]) {
-    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.22, 8), bodyMat);
-    nozzle.position.set(sx, 0, 0);
-    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.65, 8), flameMat);
+  for (const sx of [-0.15, 0.15]) {
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.6, 8), flameMat);
     flame.rotation.x = Math.PI;           // point downward
-    flame.position.set(sx, -0.42, 0);
-    g.add(nozzle, flame);
+    flame.position.set(sx, -0.28, 0);
+    g.add(flame);
     flames.push(flame);
   }
   const glow = new THREE.Mesh(
@@ -45,10 +43,10 @@ function buildJetpack() {
   glow.position.y = -0.15;
   g.add(glow);
   g.visible = false;
-  return { group: g, flames, glow, bodyMat };
+  return { group: g, flames, glow };
 }
 
-export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character = null) {
+export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character = null, jetpackAsset = null) {
   const group = new THREE.Group();
   scene.add(group);
 
@@ -98,10 +96,28 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
   }
   setCharacter(character);
 
-  // jetpack rig (attached to group, behind character)
+  // jetpack rig — Grab3D pack model on the back + procedural flames
   const jet = buildJetpack();
-  jet.group.position.set(0, 0.9, -0.3);
+  jet.group.position.set(0, 0.85, -0.32);
   group.add(jet.group);
+
+  if (jetpackAsset) {
+    const pivot = new THREE.Group();
+    pivot.position.set(0, 0.72, -0.30);   // pack bottom at hip height, against the back
+    const pack = jetpackAsset.clone();
+    const box = new THREE.Box3().setFromObject(pack);
+    const h = box.max.y - box.min.y || 1;
+    const s = 0.78 / h;                    // ~0.78m tall pack on a 1.7m character
+    pack.scale.setScalar(s);
+    pack.position.set(
+      -(box.min.x + box.max.x) / 2 * s,
+      -box.min.y * s,
+      -(box.min.z + box.max.z) / 2 * s
+    );
+    pack.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+    pivot.add(pack);
+    group.add(pivot);
+  }
 
   // suit shoulder pads (revealed when a suit is chosen)
   const suitPads = new THREE.Group();
@@ -126,7 +142,6 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
     suitPads.visible = true;
     const sc = new THREE.Color(s.color);
     for (const p of suitPads.children) p.material.color.copy(sc);
-    jet.bodyMat.color.copy(sc).multiplyScalar(0.7);
     if (model) {
       model.traverse((o) => {
         if (o.isMesh && o.material && o.material.color) {

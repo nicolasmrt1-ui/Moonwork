@@ -45,7 +45,7 @@ const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 90
 scene.add(camera);
 
 const world = createWorld(scene, camera, assets);
-const player = createPlayer(scene, world.heightAt, world.spawn, assets.characters?.[0] || assets.character);
+const player = createPlayer(scene, world.heightAt, world.spawn, assets.characters?.[0] || assets.character, assets.jetpack);
 
 // ---------- DOM ----------
 const hud = document.getElementById('hud');

@@ -10,9 +10,10 @@ const CHAR_FILES = [
 ];
 
 export async function loadAssets() {
-  const charGltfs = await Promise.all(
-    CHAR_FILES.map((f) => load(`/assets/characters/${f}.glb`).catch(() => null))
-  );
+  const [charGltfs, jetpack] = await Promise.all([
+    Promise.all(CHAR_FILES.map((f) => load(`/assets/characters/${f}.glb`).catch(() => null))),
+    load('/assets/jetpack/jetpack.glb').catch(() => null),
+  ]);
 
   const characters = CHAR_FILES.map((name, i) => {
     const g = charGltfs[i];
@@ -22,5 +23,6 @@ export async function loadAssets() {
   return {
     characters,
     character: characters[0],
+    jetpack: jetpack ? jetpack.scene : null,
   };
 }
