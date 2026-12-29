@@ -69,6 +69,27 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, characterS
       (box.min.z + box.max.z) / 2 * s
     ));
     model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+
+    // ---- Kael "Rift" Voss: matte black exoskeleton + neon blue accents ----
+    const kaelMats = new Set();
+    model.traverse((o) => {
+      if (!o.isMesh || !o.material) return;
+      for (const mt of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (!mt || kaelMats.has(mt)) continue;
+        kaelMats.add(mt);
+        if (mt.color) mt.color.multiplyScalar(0.3);
+        if (mt.emissive && mt.emissive.setHex) mt.emissive.setHex(0x0a1e3d);
+      }
+    });
+    const neonMat = new THREE.MeshStandardMaterial({
+      color: 0x66eeff, emissive: 0x33ccff, emissiveIntensity: 3.2,
+    });
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.02), neonMat);
+    visor.position.set(0, 1.52, 0.18);
+    const chestCore = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.18, 0.02), neonMat);
+    chestCore.position.set(0, 1.12, 0.19);
+    model.add(visor, chestCore);
+
     group.add(model);
 
     mixer = new THREE.AnimationMixer(model);

@@ -65,6 +65,11 @@ const crystalsEl = document.getElementById('crystals');
 const vignette = document.getElementById('vignette');
 const hint = document.getElementById('hint');
 const jetpackEl = document.getElementById('jetpack');
+const cdBlinkEl = document.getElementById('cd-blink');
+const cdHackEl = document.getElementById('cd-hack');
+const abilBlinkEl = document.getElementById('abil-blink');
+const abilCamoEl = document.getElementById('abil-camo');
+const abilHackEl = document.getElementById('abil-hack');
 
 // ---------- game state ----------
 let state = 'menu'; // menu | playing | paused | dead
@@ -93,6 +98,109 @@ let fuel = 100, fuelMax = 100;
 let suitMenuOpen = false;
 let skillMenuOpen = false;
 let autoSuitPrompted = false;
+
+// ---------- KAEL "RIFT" VOSS — phase blink / optical camo / neural hack ----------
+const ABIL = {
+  blink: { left: 0, max: 4 },
+  camo: { on: false },
+  hack:  { left: 0, max: 9 },
+};
+let fovKick = 0, blinkHide = 0;
+const camoShield = new THREE.Mesh(
+  new THREE.SphereGeometry(0.95, 18, 12),
+  new THREE.MeshBasicMaterial({
+    color: 0x55ddff, transparent: true, opacity: 0.10,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide,
+  })
+);
+camoShield.position.y = 0.9;
+player.group.add(camoShield);
+camoShield.visible = false;
+const camoMats = new Map();
+const fxRings = [];
+
+function spawnRing(x, y, z, maxScale, dur, color = 0x55eeff) {
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.35, 0.5, 40),
+    new THREE.MeshBasicMaterial({
+      color, transparent: true, opacity: 0.85, side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.set(x, y, z);
+  scene.add(ring);
+  fxRings.push({ mesh: ring, t: 0, dur, maxScale });
+}
+
+function abilitiesReady() {
+  return state === 'playing' && !suitMenuOpen && !skillMenuOpen;
+}
+
+function tryBlink() {
+  if (!abilitiesReady() || ABIL.blink.left > 0) return;
+  ABIL.blink.left = ABIL.blink.max;
+  const p = player.state.pos;
+  const mx = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
+  const mz = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
+  let dx, dz;
+  if (mx || mz) {
+    const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
+    dx = -sin * mz + cos * mx;
+    dz = -cos * mz - sin * mx;
+  } else {
+    dx = -Math.sin(camYaw); dz = -cos(camYaw);
+  }
+  const len = Math.hypot(dx, dz) || 1;
+  const dist = 4.5;
+  p.x += (dx / len) * dist;
+  p.z += (dz / len) * dist;
+  p.y = world.heightAt(p.x, p.z) + player.EYE_HEIGHT;
+  player.state.vel.set(0, 0, 0);
+  blinkHide = 0.16;
+  fovKick = 9;
+  spawnRing(p.x, world.heightAt(p.x, p.z) + 0.15, p.z, 7, 0.45);
+}
+
+function setCamo(on) {
+  ABIL.camo.on = on;
+  const root = player.group;
+  root.traverse((o) => {
+    if (!o.isMesh || !o.material) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      if (!m || typeof m.opacity !== 'number') continue;
+      if (!camoMats.has(m)) camoMats.set(m, { opacity: m.opacity, transparent: m.transparent, depthWrite: m.depthWrite });
+      const orig = camoMats.get(m);
+      m.transparent = true;
+      m.opacity = on ? Math.min(orig.opacity, 0.3) : orig.opacity;
+      m.depthWrite = !on;
+    }
+  });
+  camoShield.visible = on;
+}
+
+function tryHack() {
+  if (!abilitiesReady() || ABIL.hack.left > 0) return;
+  ABIL.hack.left = ABIL.hack.max;
+  const p = player.state.pos;
+  // overclock nearby station electronics
+  for (const s of world.stations) {
+    if (Math.hypot(p.x - s.pos.x, p.z - s.pos.z) < 15) {
+      o2 = Math.min(o2Max, o2 + 25);
+      fuel = Math.min(fuelMax, fuel + 25);
+      hp = Math.min(hpMax, hp + 10);
+    }
+  }
+  // decrypt nearby pickups
+  for (const pk of world.pickups) {
+    if (!pk.active && Math.hypot(p.x - pk.mesh.position.x, p.z - pk.mesh.position.z) < 20) {
+      pk.active = true;
+      pk.mesh.visible = true;
+      pk.baseY = world.heightAt(pk.mesh.position.x, pk.mesh.position.z) + 1.1;
+    }
+  }
+  spawnRing(p.x, p.y - player.EYE_HEIGHT + 0.3, p.z, 12, 0.7);
+}
 
 // ---------- skill tree ----------
 const SKILLS = [
@@ -192,6 +300,11 @@ addEventListener('keydown', (e) => {
     if (suitMenuOpen) closeSuitMenu();
     if (skillMenuOpen) closeSkillMenu();
   }
+  if (abilitiesReady()) {
+    if (e.code === 'KeyQ') tryBlink();
+    else if (e.code === 'KeyF') tryHack();
+    else if (e.code === 'KeyC') setCamo(!ABIL.camo.on);
+  }
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
@@ -249,6 +362,11 @@ function nearConsole() {
   return inside && Math.hypot(p.x - (-6.5), p.z - (-4)) < 3.2;
 }
 
+function nearRefuel() {
+  const p = player.state.pos, r = world.refuel;
+  return Math.hypot(p.x - r.x, p.z - r.z) < r.r;
+}
+
 function openSuitMenu() {
   suitMenuOpen = true;
   suitpanel.classList.remove('hidden');
@@ -270,6 +388,9 @@ function chooseSuit(i) {
 }
 
 function restart() {
+  setCamo(false);
+  ABIL.blink.left = 0;
+  ABIL.hack.left = 0;
   player.respawn();
   o2 = o2Max;
   hp = hpMax;
@@ -354,6 +475,11 @@ function updateGameplay(dt, t) {
     }
   }
 
+  // fuel station just outside the airlock refills the tank
+  if (nearRefuel() && fuel < fuelMax) {
+    fuel = Math.min(fuelMax, fuel + 35 * dt);
+  }
+
   // med bay inside the dome regenerates HP
   const mb = world.habitat.medbay;
   if (mb && hp < hpMax && Math.hypot(p.x - mb.x, p.z - mb.z) < mb.r) {
@@ -415,8 +541,10 @@ function updateGameplay(dt, t) {
   vignette.style.opacity = o2 < 25 ? (1 - o2 / 25) * 0.9 : 0;
   jetpackEl.style.opacity = player.state.jetpack ? 1 : 0;
   const showPrompt = state === 'playing' && !suitMenuOpen && !skillMenuOpen;
-  promptEl.classList.toggle('show', showPrompt && ((!suit && nearAirlock()) || nearConsole()));
-  if (!suit && nearAirlock()) promptEl.textContent = 'Press E — choose suit at airlock';
+  const refueling = nearRefuel() && fuel < fuelMax;
+  promptEl.classList.toggle('show', showPrompt && ((!suit && nearAirlock()) || nearConsole() || refueling));
+  if (refueling) promptEl.textContent = '⛽ Refueling…';
+  else if (!suit && nearAirlock()) promptEl.textContent = 'Press E — choose suit at airlock';
   else if (nearConsole()) promptEl.textContent = `Press E — skill tree (${crystals} ◆)`;
   if (hintTimer > 0) {
     hintTimer -= dt;
@@ -460,6 +588,47 @@ function resolveCollisions() {
   }
 }
 
+// ---------- ability cooldowns / effects ----------
+function updateAbilities(dt) {
+  ABIL.blink.left = Math.max(0, ABIL.blink.left - dt);
+  ABIL.hack.left = Math.max(0, ABIL.hack.left - dt);
+
+  // phase blink: hide model briefly + FOV kick
+  if (blinkHide > 0) {
+    blinkHide -= dt;
+    if (player.model) player.model.visible = blinkHide > 0;
+  }
+  fovKick = Math.max(0, fovKick - dt * 30);
+  const targetFov = 70 + fovKick;
+  if (Math.abs(camera.fov - targetFov) > 0.01) {
+    camera.fov = targetFov;
+    camera.updateProjectionMatrix();
+  }
+
+  // expanding fx rings
+  for (let i = fxRings.length - 1; i >= 0; i--) {
+    const r = fxRings[i];
+    r.t += dt;
+    const k = r.t / r.dur;
+    if (k >= 1) {
+      scene.remove(r.mesh);
+      r.mesh.material.dispose();
+      fxRings.splice(i, 1);
+      continue;
+    }
+    const s = 1 + k * r.maxScale;
+    r.mesh.scale.setScalar(s);
+    r.mesh.material.opacity = 0.85 * (1 - k);
+  }
+
+  // HUD chips
+  cdBlinkEl.style.height = `${(ABIL.blink.left / ABIL.blink.max) * 100}%`;
+  cdHackEl.style.height = `${(ABIL.hack.left / ABIL.hack.max) * 100}%`;
+  abilBlinkEl.classList.toggle('on-cd', ABIL.blink.left > 0);
+  abilHackEl.classList.toggle('on-cd', ABIL.hack.left > 0);
+  abilCamoEl.classList.toggle('active', ABIL.camo.on);
+}
+
 // ---------- main loop ----------
 const clock = new THREE.Clock();
 let elapsed = 0;
@@ -487,6 +656,7 @@ function tick() {
       resolveCollisions();
       updateCamera(dt);
       updateGameplay(dt, t);
+      updateAbilities(dt);
     } else {
       // paused/dead: still render world, camera static-ish
       updateCamera(dt);

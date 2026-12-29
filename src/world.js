@@ -800,6 +800,68 @@ function buildHabitat(scene, pickups, assets) {
   };
 }
 
+// ---------- fuel station (just outside the airlock) ----------
+function buildRefuel(scene) {
+  const x = 6.5, z = -17.5;
+  const y = heightAt(x, z);
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.rotation.y = -0.5;
+  scene.add(g);
+
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x3a3f4a, roughness: 0.6, metalness: 0.5 });
+  const tankMat = new THREE.MeshStandardMaterial({ color: 0xd8a03a, roughness: 0.45, metalness: 0.7 });
+  const amberGlow = new THREE.MeshStandardMaterial({ color: 0xffaa33, emissive: 0xff8800, emissiveIntensity: 2.2 });
+
+  // concrete pad
+  const pad = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.4, 0.18, 24), darkMat);
+  pad.position.y = 0.09;
+  pad.receiveShadow = true;
+  g.add(pad);
+
+  // horizontal fuel tank
+  const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 3.2, 16), tankMat);
+  tank.rotation.z = Math.PI / 2;
+  tank.position.set(-0.6, 1.05, -1.4);
+  tank.castShadow = true;
+  g.add(tank);
+  for (const sx of [-1.9, -0.6, 0.7]) {
+    const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.5, 1.1), darkMat);
+    saddle.position.set(sx, 0.4, -1.4);
+    g.add(saddle);
+  }
+
+  // pump kiosk
+  const kiosk = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.5, 0.6), darkMat);
+  kiosk.position.set(1.1, 0.75, 0.6);
+  kiosk.castShadow = true;
+  g.add(kiosk);
+  const screen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.6, 0.4),
+    new THREE.MeshStandardMaterial({ color: 0x201404, emissive: 0xffaa33, emissiveIntensity: 1.6, roughness: 0.3 })
+  );
+  screen.position.set(1.1, 1.15, 0.92);
+  screen.rotation.y = Math.PI;
+  g.add(screen);
+  const nozzle = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.5, 0.1), amberGlow);
+  nozzle.position.set(0.75, 1.0, 0.85);
+  nozzle.rotation.z = 0.4;
+  g.add(nozzle);
+
+  // amber light strip on tank + beacon
+  const strip = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.08, 0.08), amberGlow);
+  strip.position.set(-0.6, 1.75, -1.4);
+  g.add(strip);
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), amberGlow);
+  beacon.position.set(1.1, 1.85, 0.6);
+  g.add(beacon);
+  const light = new THREE.PointLight(0xff9944, 12, 12, 1.8);
+  light.position.set(0, 2.6, 0);
+  g.add(light);
+
+  return { group: g, x, z, r: 4.2, collider: { x, z: z - 1.2, r: 1.6 } };
+}
+
 // ---------- public API ----------
 export function createWorld(scene, camera, assets) {
   const terrain = buildTerrain();
@@ -807,10 +869,12 @@ export function createWorld(scene, camera, assets) {
   const stations = buildStations(scene);
   const pickups = buildPickups(scene);
   const habitat = buildHabitat(scene, pickups, assets);
+  const refuel = buildRefuel(scene);
 
   const colliders = [
     ...stations.map((s) => ({ x: s.pos.x, z: s.pos.z, r: 4.6, station: true })),
     ...habitat.colliders,
+    refuel.collider,
   ];
   buildScatter(scene, assets, colliders);
   const sky = buildSky(camera);
@@ -823,6 +887,7 @@ export function createWorld(scene, camera, assets) {
     stations,
     pickups,
     habitat,
+    refuel,
     colliders,
     spawn: habitat.spawn,
     earth: sky.earth,
