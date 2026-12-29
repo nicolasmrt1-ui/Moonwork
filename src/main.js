@@ -611,10 +611,8 @@ function updateAbilities(dt) {
   ABIL.hack.left = Math.max(0, ABIL.hack.left - dt);
 
   // phase blink: hide model briefly + FOV kick
-  if (blinkHide > 0) {
-    blinkHide -= dt;
-    if (player.model) player.model.visible = blinkHide > 0;
-  }
+  blinkHide = Math.max(0, blinkHide - dt);
+  if (player.model) player.model.visible = blinkHide <= 0;
   fovKick = Math.max(0, fovKick - dt * 30);
   const targetFov = 70 + fovKick;
   if (Math.abs(camera.fov - targetFov) > 0.01) {
