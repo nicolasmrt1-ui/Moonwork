@@ -99,11 +99,19 @@ let currentChar = assets.characters?.[0] || assets.character;
 
 // ---------- character skins ----------
 const skinEls = [...document.querySelectorAll('#skins .skin')];
-let skinIndex = 0;
+const signEls = [...document.querySelectorAll('#signs .sign')];
+let skinIndex = 0, signIndex = 0;
 function selectSkin(i) {
   skinIndex = i;
   skinEls.forEach((el, j) => el.classList.toggle('sel', j === i));
 }
+function selectSign(g) {
+  signIndex = g;
+  signEls.forEach((el, j) => el.classList.toggle('sel', j === g));
+  skinEls.forEach((el) => el.classList.toggle('hidden', Number(el.dataset.g) !== g));
+  if (Number(skinEls[skinIndex].dataset.g) !== g) selectSkin(g * 4);
+}
+signEls.forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); selectSign(Number(el.dataset.g)); }));
 skinEls.forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); selectSkin(Number(el.dataset.i)); }));
 let suitMenuOpen = false;
 let skillMenuOpen = false;
@@ -293,7 +301,7 @@ function closeSkillMenu() {
 addEventListener('keydown', (e) => {
   if (e.code === 'Space') e.preventDefault();
   keys.add(e.code);
-  if (state === 'menu' && /^Digit[1-8]$/.test(e.code)) selectSkin(Number(e.code.slice(-1)) - 1);
+  if (state === 'menu' && /^Digit[1-4]$/.test(e.code)) selectSkin(signIndex * 4 + Number(e.code.slice(-1)) - 1);
   if (e.code === 'KeyR' && state === 'dead') restart();
   if (suitMenuOpen && ['Digit1', 'Digit2', 'Digit3'].includes(e.code)) {
     chooseSuit(Number(e.code.slice(-1)) - 1);

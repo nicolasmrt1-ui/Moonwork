@@ -211,8 +211,22 @@ canvas { display: block; }
 }
 #start-btn:hover { transform: scale(1.05); box-shadow: 0 0 40px rgba(80,200,255,.9); }
 
-/* ---------- skin picker ---------- */
-#skins { display: flex; gap: 10px; margin-top: 26px; justify-content: center; flex-wrap: wrap; }
+/* ---------- sign + skin picker ---------- */
+#signs { display: flex; gap: 10px; margin-top: 22px; justify-content: center; }
+.sign {
+  padding: 8px 26px; font-size: 12px; letter-spacing: 3px; font-weight: 700;
+  border-radius: 6px; cursor: pointer; color: #9fc4ee;
+  background: rgba(20, 30, 50, .8);
+  border: 1px solid rgba(120, 170, 230, .25);
+  transition: all .15s;
+}
+.sign:hover { transform: translateY(-2px); }
+.sign.sel {
+  color: #04121f; background: #66eeff; border-color: #66eeff;
+  box-shadow: 0 0 18px rgba(80, 220, 255, .45);
+}
+#skins { display: flex; gap: 10px; margin-top: 14px; justify-content: center; flex-wrap: wrap; }
+.skin.hidden { display: none; }
 .skin {
   position: relative; width: 78px; padding: 7px 5px 9px;
   border-radius: 8px; cursor: pointer; text-align: center;
