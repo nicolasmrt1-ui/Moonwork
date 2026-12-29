@@ -178,7 +178,7 @@ function buildSky(camera) {
   starGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
     size: 2.2, vertexColors: true, sizeAttenuation: false,
-    transparent: true, opacity: 0.9, depthWrite: false, fog: false,
+    transparent: true, opacity: 0.16, depthWrite: false, fog: false,
   }));
   stars.frustumCulled = false;
   sky.add(stars);
@@ -907,11 +907,7 @@ export function createWorld(scene, camera, assets) {
       hemi.intensity = 0.33;
       sun.castShadow = true;
 
-      // living sky: Earth & clouds drift, stars twinkle and wheel slowly
-      sky.earth.rotation.y += dt * 0.06;
-      sky.clouds.rotation.y += dt * 0.095;
-      sky.stars.rotation.y += dt * 0.004;
-      sky.stars.material.opacity = 0.16 + Math.sin(t * 1.7) * 0.05;
+      // sky is static — Earth, clouds and stars hold their positions
 
       // station beacons pulse
       for (const s of stations) {
