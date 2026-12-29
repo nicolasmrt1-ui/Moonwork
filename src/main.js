@@ -388,7 +388,9 @@ function nearConsole() {
 }
 
 function nearRefuel() {
-  const p = player.state.pos, r = world.refuel;
+  const r = world.refuel;
+  if (!r) return false;
+  const p = player.state.pos;
   return Math.hypot(p.x - r.x, p.z - r.z) < r.r;
 }
 
