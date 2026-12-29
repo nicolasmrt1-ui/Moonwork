@@ -6,8 +6,6 @@ const JUMP_VEL = 4.2;
 const JUMP_COOLDOWN = 0.28;
 const WALK_SPEED = 7;
 const SPRINT_MULT = 1.8;
-const JETPACK_THRUST = 24;
-const JETPACK_MAX_VY = 6.5;
 const EYE_HEIGHT = 1.55;
 const BOUND_RADIUS = 1050;
 
@@ -16,37 +14,11 @@ const ANIM_PATTERNS = {
   idle:  ['idle'],
   walk:  ['walk'],
   run:   ['run'],
-  air:   ['jump', 'fly', 'air', 'fall'],
-  fly:   ['falling_idle', 'fly', 'float', 'skydive', 'superman'],
+  air:   ['falling_idle', 'jump', 'fly', 'air', 'fall'],
   death: ['death', 'die'],
 };
 
-function buildJetpack() {
-  // thruster flames only — the pack itself is the Grab3D jetpack GLB
-  const g = new THREE.Group();
-  const flameMat = new THREE.MeshBasicMaterial({
-    color: 0xff8833, transparent: true, opacity: 0.9,
-    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
-  });
-  const flames = [];
-  for (const sx of [-0.15, 0.15]) {
-    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.6, 8), flameMat);
-    flame.rotation.x = Math.PI;           // point downward
-    flame.position.set(sx, -0.28, 0);
-    g.add(flame);
-    flames.push(flame);
-  }
-  const glow = new THREE.Mesh(
-    new THREE.SphereGeometry(0.22, 10, 8),
-    new THREE.MeshBasicMaterial({ color: 0xff6622, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false })
-  );
-  glow.position.y = -0.15;
-  g.add(glow);
-  g.visible = false;
-  return { group: g, flames, glow };
-}
-
-export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character = null, jetpackAsset = null) {
+export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character = null) {
   const group = new THREE.Group();
   scene.add(group);
 
@@ -96,29 +68,6 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
   }
   setCharacter(character);
 
-  // jetpack rig — Grab3D pack model on the back + procedural flames
-  const jet = buildJetpack();
-  jet.group.position.set(0, 0.85, -0.32);
-  group.add(jet.group);
-
-  if (jetpackAsset) {
-    const pivot = new THREE.Group();
-    pivot.position.set(0, 0.72, -0.30);   // pack bottom at hip height, against the back
-    const pack = jetpackAsset.clone();
-    const box = new THREE.Box3().setFromObject(pack);
-    const h = box.max.y - box.min.y || 1;
-    const s = 0.78 / h;                    // ~0.78m tall pack on a 1.7m character
-    pack.scale.setScalar(s);
-    pack.position.set(
-      -(box.min.x + box.max.x) / 2 * s,
-      -box.min.y * s,
-      -(box.min.z + box.max.z) / 2 * s
-    );
-    pack.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
-    pivot.add(pack);
-    group.add(pivot);
-  }
-
   // suit shoulder pads (revealed when a suit is chosen)
   const suitPads = new THREE.Group();
   const padMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0.5 });
@@ -157,7 +106,6 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
     vel: new THREE.Vector3(),
     grounded: true,
     dead: false,
-    jetpack: false,
     impact: 0,   // landing impact speed, consumed by main each frame
   };
   let lastJump = -1;
@@ -173,8 +121,6 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
 
   function die() {
     state.dead = true;
-    state.jetpack = false;
-    jet.group.visible = false;
     if (actions[resolved.death]) {
       const d = actions[resolved.death];
       d.reset().setLoop(THREE.LoopOnce).play();
@@ -186,13 +132,12 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
     state.pos.set(spawn.x, heightAt(spawn.x, spawn.z) + EYE_HEIGHT + 1, spawn.z);
     state.vel.set(0, 0, 0);
     state.dead = false;
-    state.jetpack = false;
     if (actions[resolved.idle]) playAnim(resolved.idle);
     if (currentAnim) { currentAnim.time = 0; }
   }
 
-  // camYaw: camera yaw; moveX/moveZ: -1..1; spaceHeld: jump/jetpack; sprint; jetpackFuel: can thrust
-  function update(dt, camYaw, moveX, moveZ, spaceHeld, sprint, jetpackFuel = true) {
+  // camYaw: camera yaw; moveX/moveZ: -1..1; spaceHeld: jump; sprint
+  function update(dt, camYaw, moveX, moveZ, spaceHeld, sprint) {
     if (mixer) mixer.update(dt);
 
     if (state.dead) {
@@ -216,26 +161,12 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
     state.vel.x += (tx - state.vel.x) * k;
     state.vel.z += (tz - state.vel.z) * k;
 
-    // jump (on press, ground only) + jetpack (hold space in air)
-    state.jetpack = false;
+    // jump (on press, ground only) — flight returns with the suit system
     state.vel.y += GRAVITY * dt;
-    if (spaceHeld) {
-      if (state.grounded) {
-        if (elapsedSince(lastJump) > JUMP_COOLDOWN) {
-          state.vel.y = JUMP_VEL * (suit ? suit.jump : 1) * skillMult.jump;
-          state.grounded = false;
-          lastJump = performance.now() / 1000;
-        }
-      } else if (jetpackFuel) {
-        state.vel.y += JETPACK_THRUST * dt;
-        if (state.vel.y > JETPACK_MAX_VY) state.vel.y = JETPACK_MAX_VY;
-        // slight horizontal boost along input
-        if (dx !== 0 || dz !== 0) {
-          state.vel.x += dx * 6 * dt;
-          state.vel.z += dz * 6 * dt;
-        }
-        state.jetpack = true;
-      }
+    if (spaceHeld && state.grounded && elapsedSince(lastJump) > JUMP_COOLDOWN) {
+      state.vel.y = JUMP_VEL * (suit ? suit.jump : 1) * skillMult.jump;
+      state.grounded = false;
+      lastJump = performance.now() / 1000;
     }
 
     state.pos.x += state.vel.x * dt;
@@ -269,20 +200,11 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
       group.rotation.y += d * Math.min(1, 12 * dt);
     }
 
-    // ---- animation state ----
-    if (state.jetpack) playAnim(resolved.fly || resolved.air);
-    else if (!state.grounded) playAnim(resolved.air);
+    // ---- animation state — freefall pose for all airborne movement ----
+    if (!state.grounded) playAnim(resolved.air);
     else if (hSpeed > 5.5) playAnim(resolved.run);
     else if (hSpeed > 0.5) playAnim(resolved.walk);
     else playAnim(resolved.idle);
-
-    // jetpack flames flicker
-    jet.group.visible = state.jetpack;
-    if (state.jetpack) {
-      const f = 0.7 + Math.random() * 0.7;
-      for (const fl of jet.flames) fl.scale.set(1, f, 1);
-      jet.glow.material.opacity = 0.25 + Math.random() * 0.2;
-    }
 
     group.position.copy(state.pos);
     group.position.y -= EYE_HEIGHT;

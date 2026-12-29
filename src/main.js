@@ -45,7 +45,7 @@ const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 90
 scene.add(camera);
 
 const world = createWorld(scene, camera, assets);
-const player = createPlayer(scene, world.heightAt, world.spawn, assets.characters?.[0] || assets.character, assets.jetpack);
+const player = createPlayer(scene, world.heightAt, world.spawn, assets.characters?.[0] || assets.character);
 
 // ---------- DOM ----------
 const hud = document.getElementById('hud');
@@ -55,7 +55,6 @@ const startBtn = document.getElementById('start-btn');
 const hpfill = document.getElementById('hpfill');
 const dmgflash = document.getElementById('dmgflash');
 const hint = document.getElementById('hint');
-const jetpackEl = document.getElementById('jetpack');
 const cdBlinkEl = document.getElementById('cd-blink');
 const cdHackEl = document.getElementById('cd-hack');
 const abilBlinkEl = document.getElementById('abil-blink');
@@ -312,7 +311,6 @@ function updateGameplay(dt, t) {
   hpfill.style.width = `${(hp / hpMax) * 100}%`;
   hpfill.classList.toggle('low', hp < 30);
   dmgflash.style.opacity = Math.max(0, parseFloat(dmgflash.style.opacity || 0) - dt * 1.6);
-  jetpackEl.style.opacity = player.state.jetpack ? 1 : 0;
   if (hintTimer > 0) {
     hintTimer -= dt;
     if (hintTimer <= 0) hint.style.opacity = 0;
@@ -396,7 +394,7 @@ function tick() {
       const moveZ = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
       const spaceHeld = keys.has('Space');
       const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
-      player.update(dt, camYaw, moveX, moveZ, spaceHeld, sprint, true);
+      player.update(dt, camYaw, moveX, moveZ, spaceHeld, sprint);
       resolveCollisions();
       updateCamera(dt);
       updateGameplay(dt, t);
