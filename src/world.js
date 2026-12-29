@@ -226,7 +226,7 @@ function buildSky(camera) {
 
   sky.add(earthGroup);
   camera.add(sky);
-  return { sky, earth, clouds };
+  return { sky, earth, clouds, stars };
 }
 
 // ---------- lights ----------
@@ -915,9 +915,11 @@ export function createWorld(scene, camera, assets) {
       hemi.intensity = 0.08 + day * 0.25;
       sun.castShadow = sunDir.y > 0.02;
 
-      // earth & clouds slow rotation
-      sky.earth.rotation.y += dt * 0.01;
-      sky.clouds.rotation.y += dt * 0.014;
+      // living sky: Earth & clouds drift, stars twinkle and wheel slowly
+      sky.earth.rotation.y += dt * 0.06;
+      sky.clouds.rotation.y += dt * 0.095;
+      sky.stars.rotation.y += dt * 0.004;
+      sky.stars.material.opacity = 0.78 + Math.sin(t * 1.7) * 0.12;
 
       // station beacons pulse
       for (const s of stations) {
