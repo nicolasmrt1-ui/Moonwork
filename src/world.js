@@ -897,29 +897,21 @@ export function createWorld(scene, camera, assets) {
     isDoorUnlocked() { return doorUnlocked; },
 
     update(dt, t, playerPos) {
-      // sun orbit -> day/night cycle (~4 min full cycle)
-      const ang = t * 0.022;
-      const elev = Math.sin(ang) * 0.9 + 0.15;             // -0.75..1.05
-      const az = t * 0.008;
-      const sunDir = new THREE.Vector3(
-        Math.cos(az) * Math.cos(elev * 1.2),
-        Math.sin(elev * 1.2),
-        Math.sin(az) * Math.cos(elev * 1.2)
-      ).normalize();
+      // fixed high sun — no day/night cycle
+      const sunDir = new THREE.Vector3(0.35, 0.85, 0.3).normalize();
       const { sun, ambient, hemi } = lights;
       sun.position.copy(playerPos).addScaledVector(sunDir, 300);
       sun.target.position.copy(playerPos);
-      const day = THREE.MathUtils.clamp(sunDir.y * 2.2, 0.02, 1);
-      sun.intensity = day * 2.6;
-      ambient.intensity = 0.06 + day * 0.2;
-      hemi.intensity = 0.08 + day * 0.25;
-      sun.castShadow = sunDir.y > 0.02;
+      sun.intensity = 2.6;
+      ambient.intensity = 0.26;
+      hemi.intensity = 0.33;
+      sun.castShadow = true;
 
       // living sky: Earth & clouds drift, stars twinkle and wheel slowly
       sky.earth.rotation.y += dt * 0.06;
       sky.clouds.rotation.y += dt * 0.095;
       sky.stars.rotation.y += dt * 0.004;
-      sky.stars.material.opacity = 0.78 + Math.sin(t * 1.7) * 0.12;
+      sky.stars.material.opacity = 0.16 + Math.sin(t * 1.7) * 0.05;
 
       // station beacons pulse
       for (const s of stations) {
