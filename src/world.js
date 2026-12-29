@@ -153,7 +153,7 @@ function makeCloudTexture() {
 }
 
 // ---------- sky: stars, Earth, atmosphere ----------
-function buildSky(camera) {
+function buildSky(scene) {
   const sky = new THREE.Group();
   sky.name = 'sky';
 
@@ -225,7 +225,7 @@ function buildSky(camera) {
   earthGroup.add(atmo);
 
   sky.add(earthGroup);
-  camera.add(sky);
+  scene.add(sky); // world-anchored, not camera-anchored — Earth parallaxes as you move
   return { sky, earth, clouds, stars };
 }
 
@@ -877,7 +877,7 @@ export function createWorld(scene, camera, assets) {
     refuel.collider,
   ];
   buildScatter(scene, assets, colliders);
-  const sky = buildSky(camera);
+  const sky = buildSky(scene);
   const lights = buildLights(scene);
 
   let doorUnlocked = false;
