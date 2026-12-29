@@ -540,6 +540,33 @@ function buildHabitat(scene, pickups, assets) {
     g.add(rib);
   }
 
+  // ground curb — structural base ring (low enough to read as a curb, not a floor)
+  const curb = new THREE.Mesh(new THREE.TorusGeometry(R - 0.15, 0.3, 10, 72), darkMat);
+  curb.rotation.x = Math.PI / 2;
+  curb.position.y = 0.3;
+  curb.castShadow = true;
+  curb.receiveShadow = true;
+  g.add(curb);
+
+  // structural latitude rings high on the dome + apex beacon
+  for (const [ry, rr] of [[9.5, Math.sqrt(R * R - 9.5 * 9.5)], [12.4, Math.sqrt(R * R - 12.4 * 12.4)]]) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.09, 8, 72), frameMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = ry;
+    g.add(ring);
+  }
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.1, 1.2, 8), darkMat);
+  mast.position.set(0, R + 0.4, 0);
+  g.add(mast);
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), glowMat);
+  beacon.position.set(0, R + 1.1, 0);
+  g.add(beacon);
+  // cyan light strip tracing the curb
+  const stripRing = new THREE.Mesh(new THREE.TorusGeometry(R - 0.15, 0.045, 6, 72), glowMat);
+  stripRing.rotation.x = Math.PI / 2;
+  stripRing.position.y = 0.62;
+  g.add(stripRing);
+
   // door frame (posts + lintel + glow strips) at a = PI -> (0, -R) i.e. -Z
   for (const s of [-1, 1]) {
     const a = Math.PI + s * DOOR_HALF;
@@ -606,77 +633,106 @@ function buildHabitat(scene, pickups, assets) {
   innerLight.position.set(0, 7, 0);
   g.add(innerLight);
 
-  // ---- planters + instanced plants ----
+  // ---- planters + instanced flora (grass tufts, flowers, alien bulbs) ----
   const rand = mulberry32(999);
   const spots = [];
   let guard = 0;
-  while (spots.length < 12 && guard++ < 400) {
-    const a = rand() * Math.PI * 2, r = 3.5 + rand() * 8.5;
+  while (spots.length < 14 && guard++ < 600) {
+    const a = rand() * Math.PI * 2, r = 3 + rand() * 9;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
     if (Math.abs(x) < 2.2 && z < -1) continue;          // keep door path clear
-    if (spots.every((s) => Math.hypot(s.x - x, s.z - z) > 3)) spots.push({ x, z });
+    if (Math.hypot(x, z) > 12.3) continue;               // stay inside the dome
+    if (spots.every((s) => Math.hypot(s.x - x, s.z - z) > 2.6)) spots.push({ x, z });
   }
   const potGeo = new THREE.CylinderGeometry(0.55, 0.42, 0.55, 10);
-  const potMat = new THREE.MeshStandardMaterial({ color: 0xa05a30, roughness: 0.85 });
+  const potMat = new THREE.MeshStandardMaterial({ color: 0x8a5a35, roughness: 0.85 });
   const potInst = new THREE.InstancedMesh(potGeo, potMat, spots.length);
   potInst.castShadow = true;
 
-  const plantsPer = 4;
-  const stemGeo = new THREE.CylinderGeometry(0.03, 0.05, 0.9, 6);
-  const leafGeo = new THREE.ConeGeometry(0.26, 0.75, 6);
-  const stemMat = new THREE.MeshStandardMaterial({ color: 0x3f7a34, roughness: 0.9 });
-  const leafMat = new THREE.MeshStandardMaterial({ color: 0x54a844, roughness: 0.85 });
-  const stemInst = new THREE.InstancedMesh(stemGeo, stemMat, spots.length * plantsPer);
-  const leafInst = new THREE.InstancedMesh(leafGeo, leafMat, spots.length * plantsPer * 3);
+  const plantsPer = 5;
+  const MAXP = spots.length * plantsPer;
+  const stemGeo = new THREE.CylinderGeometry(0.025, 0.05, 1, 5);
+  const leafGeo = new THREE.ConeGeometry(0.2, 0.65, 5);
+  const headGeo = new THREE.SphereGeometry(0.13, 8, 6);
+  const bulbGeo = new THREE.IcosahedronGeometry(0.17, 0);
+  const stemMat = new THREE.MeshStandardMaterial({ color: 0x4a6b35, roughness: 0.9 });
+  const leafMat = new THREE.MeshStandardMaterial({ color: 0x54a844, roughness: 0.8 });
+  const headMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
+  const bulbMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff, roughness: 0.4,
+    emissive: 0x8833ff, emissiveIntensity: 0.9,
+  });
+  const stemInst = new THREE.InstancedMesh(stemGeo, stemMat, MAXP);
+  const leafInst = new THREE.InstancedMesh(leafGeo, leafMat, MAXP * 3);
+  const headInst = new THREE.InstancedMesh(headGeo, headMat, MAXP);
+  const bulbInst = new THREE.InstancedMesh(bulbGeo, bulbMat, MAXP);
   stemInst.castShadow = true; leafInst.castShadow = true;
 
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
-  const v = new THREE.Vector3(), sc = new THREE.Vector3(1, 1, 1);
-  const cGreen = new THREE.Color();
-  let si = 0, li = 0;
+  const v = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+  const cCol = new THREE.Color();
+  let si = 0, li = 0, hi = 0, bi = 0;
+  const flowerHues = [0.0, 0.08, 0.55, 0.75, 0.9]; // red, orange, blue, purple, pink
 
-  spots.forEach((s, i) => {
-    const wx = s.x, wz = s.z;
-    const wy = s.outside ? heightAt(wx, wz) : gy;
-    const px = wx, pz = wz;
-    const py = (s.outside ? wy - gy : 0) + 0.33; // local Y relative to habitat group
+  const place = (mesh, idx, x, y, z, rx, ry, rz, sx, sy, sz, color) => {
+    e.set(rx, ry, rz); q.setFromEuler(e);
+    v.set(x, y, z); const s = new THREE.Vector3(sx, sy, sz);
+    m.compose(v, q, s); mesh.setMatrixAt(idx, m);
+    if (color) mesh.setColorAt(idx, color);
+  };
 
+  spots.forEach((s) => {
+    const px = s.x, pz = s.z, py = 0.33;
     e.set(0, rand() * Math.PI, 0); q.setFromEuler(e);
-    v.set(px, py, pz); sc.set(1, 1, 1);
-    m.compose(v, q, sc); potInst.setMatrixAt(i, m);
+    v.set(px, py, pz); m.compose(v, q, one); potInst.setMatrixAt(spots.indexOf(s), m);
 
     for (let j = 0; j < plantsPer; j++) {
-      const ox = (rand() - 0.5) * 0.7, oz = (rand() - 0.5) * 0.7;
-      const px2 = px + ox, pz2 = pz + oz;
-      const py2 = py + 0.28;
-      e.set((rand() - 0.5) * 0.25, rand() * Math.PI, (rand() - 0.5) * 0.25);
-      q.setFromEuler(e);
-      v.set(px2, py2 + 0.42, pz2); sc.set(0.8 + rand() * 0.5, 0.8 + rand() * 0.7, 0.8 + rand() * 0.5);
-      m.compose(v, q, sc); stemInst.setMatrixAt(si, m);
-      cGreen.setHSL(0.32 + rand() * 0.06, 0.55, 0.3 + rand() * 0.2);
-      stemInst.setColorAt(si, cGreen);
+      const ox = (rand() - 0.5) * 0.75, oz = (rand() - 0.5) * 0.75;
+      const bx = px + ox, bz = pz + oz;
+      const h = 0.45 + rand() * 0.55;
+      const type = rand();
+      const tilt = (rand() - 0.5) * 0.3;
+      const ry = rand() * Math.PI * 2;
+
+      place(stemInst, si, bx, py + 0.3 + h / 2, bz, tilt, ry, tilt * 0.6, 1, h, 1,
+        cCol.setHSL(0.26 + rand() * 0.05, 0.4, 0.28 + rand() * 0.12));
       si++;
-      for (let l = 0; l < 3; l++) {
+
+      const leafN = type < 0.45 ? 3 : 2; // grass gets extra blades
+      for (let l = 0; l < leafN; l++) {
         const la = rand() * Math.PI * 2;
-        e.set(0.7 + rand() * 0.4, la, 0, 'YXZ');
-        q.setFromEuler(e);
-        v.set(px2 + Math.cos(la) * 0.18, py2 + 0.75 + rand() * 0.3, pz2 + Math.sin(la) * 0.18);
-        const ls = 0.7 + rand() * 0.6;
-        sc.set(ls, ls, ls);
-        m.compose(v, q, sc); leafInst.setMatrixAt(li, m);
-        leafInst.setColorAt(li, cGreen);
+        const spread = 0.12 + rand() * 0.2;
+        const ly = py + 0.3 + h * (0.45 + rand() * 0.5);
+        const ls = 0.7 + rand() * 0.9;
+        place(leafInst, li,
+          bx + Math.cos(la) * spread, ly, bz + Math.sin(la) * spread,
+          0.7 + rand() * 0.5, la, (rand() - 0.5) * 0.4,
+          ls, ls * (0.8 + rand() * 0.6), ls,
+          cCol.setHSL(0.29 + rand() * 0.09, 0.5 + rand() * 0.2, 0.28 + rand() * 0.18));
         li++;
+      }
+
+      if (type >= 0.45 && type < 0.78) {
+        // flower — colored head on top of the stem
+        place(headInst, hi, bx, py + 0.3 + h + 0.08, bz, 0, ry, 0, 1, 0.8 + rand() * 0.5, 1,
+          cCol.setHSL(flowerHues[Math.floor(rand() * flowerHues.length)], 0.75, 0.6));
+        hi++;
+      } else if (type >= 0.78) {
+        // alien bulb — glowing violet icosahedron
+        place(bulbInst, bi, bx, py + 0.3 + h + 0.12, bz, rand() * 0.6, ry, rand() * 0.6,
+          0.8 + rand() * 0.7, 0.8 + rand() * 0.7, 0.8 + rand() * 0.7,
+          cCol.setHSL(0.72 + rand() * 0.12, 0.7, 0.55 + rand() * 0.2));
+        bi++;
       }
     }
 
-    if (!s.outside) colliders.push({ x: cx + px, z: cz + pz, r: 0.95 });
+    colliders.push({ x: cx + px, z: cz + pz, r: 0.95 });
   });
-  potInst.instanceMatrix.needsUpdate = true;
-  stemInst.instanceMatrix.needsUpdate = true;
-  leafInst.instanceMatrix.needsUpdate = true;
-  if (stemInst.instanceColor) stemInst.instanceColor.needsUpdate = true;
-  if (leafInst.instanceColor) leafInst.instanceColor.needsUpdate = true;
-  g.add(potInst, stemInst, leafInst);
+  for (const inst of [potInst, stemInst, leafInst, headInst, bulbInst]) {
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    g.add(inst);
+  }
 
   // interior grove — small trees inside the dome
   if (assets && assets.trees.length) {
