@@ -701,7 +701,7 @@ function buildHabitat(scene, pickups, assets) {
     treeSpots.forEach(([x, z], i) => {
       const t = assets.trees[i % assets.trees.length].clone(true);
       prepModel(t);
-      t.scale.setScalar(0.9 + rand() * 0.4);
+      t.scale.setScalar(0.55 + rand() * 0.35);
       t.position.set(x, 0.05, z);
       t.rotation.y = rand() * Math.PI * 2;
       g.add(t);
