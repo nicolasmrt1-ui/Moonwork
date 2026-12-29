@@ -598,22 +598,7 @@ function resolveCollisions() {
     }
   }
 
-  // dome wall: keep player on whichever side they're on, except through the door
-  const h = world.habitat;
-  const dx = p.x - h.cx, dz = p.z - h.cz;
-  const d = Math.hypot(dx, dz);
-  const inner = h.R - 0.8, outer = h.R + 0.8;
-  if (d > inner && d < outer + 0.4 && d > 1e-4) {
-    // door direction from center is (0,-1); angle between position and door dir
-    const cosA = -dz / d;
-    const inDoor = world.isDoorUnlocked() && cosA > Math.cos(h.doorHalf + 0.08);
-    if (!inDoor) {
-      const target = d < h.R ? inner : outer;
-      const s = target / d;
-      p.x = h.cx + dx * s;
-      p.z = h.cz + dz * s;
-    }
-  }
+  // no dome wall — the base is open-air; R is only the pressurized gameplay zone
 }
 
 // ---------- ability cooldowns / effects ----------

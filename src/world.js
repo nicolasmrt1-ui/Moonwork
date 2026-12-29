@@ -512,78 +512,23 @@ function buildPickups(scene) {
   return pickups;
 }
 
-// ---------- habitat biodome ----------
+// ---------- habitat base (open-air — dome removed) ----------
 function buildHabitat(scene, pickups, assets) {
   const cx = 0, cz = 0;
   const gy = heightAt(cx, cz);
-  const R = 18;
-  const DOOR_HALF = 0.17; // radians — door faces -Z (toward Earth)
+  const R = 18; // pressurized base radius — gameplay zone, not a physical wall
+  const DOOR_HALF = 0.17; // radians — airlock faces -Z (toward Earth)
   const colliders = [];
 
   const g = new THREE.Group();
   g.position.set(cx, gy, cz);
   scene.add(g);
 
-  // glass dome — unlit material: lit materials shade the backfaces black (curtain artifacts)
-  const glass = new THREE.Mesh(
-    new THREE.SphereGeometry(R, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2),
-    new THREE.MeshBasicMaterial({
-      color: 0xa8dcff, transparent: true, opacity: 0.10,
-      side: THREE.DoubleSide, depthWrite: false,
-    })
-  );
-  glass.renderOrder = 3;
-  g.add(glass);
-
   const frameMat = new THREE.MeshStandardMaterial({ color: 0xd8622a, roughness: 0.45, metalness: 0.75 });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x3a3f4a, roughness: 0.6, metalness: 0.5 });
   const glowMat = new THREE.MeshStandardMaterial({ color: 0x66eeff, emissive: 0x33ccff, emissiveIntensity: 2.2 });
 
-  // vertical ribs only — no horizontal rings (they read as floors)
-
-  // vertical ribs — skip the door sector
-  const ribGeo = new THREE.TorusGeometry(R - 0.05, 0.14, 8, 48, Math.PI);
-  const up = new THREE.Vector3(0, 1, 0);
-  for (let k = 0; k < 12; k++) {
-    const a = (k / 12) * Math.PI * 2;
-    let da = Math.abs(a - Math.PI) % (Math.PI * 2);
-    if (da > Math.PI) da = Math.PI * 2 - da;
-    if (da < DOOR_HALF + 0.05) continue;
-    const rib = new THREE.Mesh(ribGeo, frameMat);
-    const d = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
-    const m = new THREE.Matrix4().makeBasis(d, up, new THREE.Vector3().crossVectors(d, up));
-    rib.quaternion.setFromRotationMatrix(m);
-    g.add(rib);
-  }
-
-  // ground curb — structural base ring (low enough to read as a curb, not a floor)
-  const curb = new THREE.Mesh(new THREE.TorusGeometry(R - 0.15, 0.3, 10, 72), darkMat);
-  curb.rotation.x = Math.PI / 2;
-  curb.position.y = 0.3;
-  curb.castShadow = true;
-  curb.receiveShadow = true;
-  g.add(curb);
-
-  // structural latitude rings high on the dome + apex beacon
-  for (const [ry, rr] of [[9.5, Math.sqrt(R * R - 9.5 * 9.5)], [12.4, Math.sqrt(R * R - 12.4 * 12.4)]]) {
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.09, 8, 72), frameMat);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = ry;
-    g.add(ring);
-  }
-  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.1, 1.2, 8), darkMat);
-  mast.position.set(0, R + 0.4, 0);
-  g.add(mast);
-  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), glowMat);
-  beacon.position.set(0, R + 1.1, 0);
-  g.add(beacon);
-  // cyan light strip tracing the curb
-  const stripRing = new THREE.Mesh(new THREE.TorusGeometry(R - 0.15, 0.045, 6, 72), glowMat);
-  stripRing.rotation.x = Math.PI / 2;
-  stripRing.position.y = 0.62;
-  g.add(stripRing);
-
-  // door frame (posts + lintel + glow strips) at a = PI -> (0, -R) i.e. -Z
+  // airlock gate — posts + lintel + glow strips at a = PI -> (0, -R) i.e. -Z
   for (const s of [-1, 1]) {
     const a = Math.PI + s * DOOR_HALF;
     const px = Math.sin(a) * (R - 0.4), pz = Math.cos(a) * (R - 0.4);
@@ -617,17 +562,6 @@ function buildHabitat(scene, pickups, assets) {
   door.add(doorStripe);
 
   // interior floor is the regolith itself — no deck
-
-  // hanging light fixtures
-  const fixtureMat = new THREE.MeshStandardMaterial({ color: 0xfff2cc, emissive: 0xffe0a0, emissiveIntensity: 2.4 });
-  for (const [fx, fz] of [[0, 0], [-7, 5], [7, -4], [-4, -9]]) {
-    const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 4.6, 6), darkMat);
-    cable.position.set(fx, 10.7, fz);
-    g.add(cable);
-    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.65, 0.25, 12), fixtureMat);
-    lamp.position.set(fx, 9.4, fz);
-    g.add(lamp);
-  }
 
   // mission console
   const console_ = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.9, 0.7), darkMat);
