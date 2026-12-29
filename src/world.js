@@ -73,13 +73,13 @@ function heightRaw(x, z) {
   return h;
 }
 
-// flatten a pad under the habitat dome (inner 10u flat, blend out to 18u)
+// flatten a pad under the habitat dome (inner 16u flat, blend out to 26u)
 const HAB_PAD_H = heightRaw(0, 0);
 export function heightAt(x, z) {
   const h = heightRaw(x, z);
   const d = Math.hypot(x, z);
-  if (d >= 18) return h;
-  const t = Math.min(1, Math.max(0, (d - 10) / 8));
+  if (d >= 26) return h;
+  const t = Math.min(1, Math.max(0, (d - 16) / 10));
   const w = 1 - t * t * (3 - 2 * t);
   return h * (1 - w) + HAB_PAD_H * w;
 }
@@ -500,8 +500,8 @@ function buildPickups(scene) {
 function buildHabitat(scene, pickups, assets) {
   const cx = 0, cz = 0;
   const gy = heightAt(cx, cz);
-  const R = 14;
-  const DOOR_HALF = 0.14; // radians — door faces -Z (toward Earth)
+  const R = 18;
+  const DOOR_HALF = 0.17; // radians — door faces -Z (toward Earth)
   const colliders = [];
 
   const g = new THREE.Group();
@@ -571,45 +571,45 @@ function buildHabitat(scene, pickups, assets) {
   for (const s of [-1, 1]) {
     const a = Math.PI + s * DOOR_HALF;
     const px = Math.sin(a) * (R - 0.4), pz = Math.cos(a) * (R - 0.4);
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 3.4, 10), frameMat);
-    post.position.set(px, 1.7, pz);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 4.2, 10), frameMat);
+    post.position.set(px, 2.1, pz);
     post.castShadow = true;
     g.add(post);
-    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.07, 3.0, 0.07), glowMat);
-    strip.position.set(px * 1.015, 1.6, pz * 1.015);
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.8, 0.08), glowMat);
+    strip.position.set(px * 1.015, 2.0, pz * 1.015);
     g.add(strip);
-    colliders.push({ x: cx + px, z: cz + pz, r: 0.45 });
+    colliders.push({ x: cx + px, z: cz + pz, r: 0.55 });
   }
-  const lintel = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.4, 0.55), frameMat);
-  lintel.position.set(0, 3.45, -R + 0.45);
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.5, 0.65), frameMat);
+  lintel.position.set(0, 4.25, -R + 0.45);
   lintel.castShadow = true;
   g.add(lintel);
-  const lintelGlow = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.08, 0.06), glowMat);
-  lintelGlow.position.set(0, 3.2, -R + 0.16);
+  const lintelGlow = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.09, 0.07), glowMat);
+  lintelGlow.position.set(0, 3.95, -R + 0.16);
   g.add(lintelGlow);
 
   // sliding airlock door (animates open when player approaches)
   const door = new THREE.Mesh(
-    new THREE.BoxGeometry(3.7, 2.9, 0.14),
+    new THREE.BoxGeometry(5.6, 3.5, 0.16),
     new THREE.MeshStandardMaterial({ color: 0x9fb4c8, roughness: 0.35, metalness: 0.8 })
   );
-  door.position.set(0, 1.5, -R + 0.5);
+  door.position.set(0, 1.75, -R + 0.5);
   door.castShadow = true;
   g.add(door);
-  const doorStripe = new THREE.Mesh(new THREE.BoxGeometry(3.7, 0.12, 0.16), glowMat);
-  doorStripe.position.set(0, 2.2, 0);
+  const doorStripe = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.14, 0.18), glowMat);
+  doorStripe.position.set(0, 2.7, 0);
   door.add(doorStripe);
 
   // interior floor is the regolith itself — no deck
 
   // hanging light fixtures
   const fixtureMat = new THREE.MeshStandardMaterial({ color: 0xfff2cc, emissive: 0xffe0a0, emissiveIntensity: 2.4 });
-  for (const [fx, fz] of [[0, 0], [-5, 4], [5, -3]]) {
-    const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 3.4, 6), darkMat);
-    cable.position.set(fx, 8.3, fz);
+  for (const [fx, fz] of [[0, 0], [-7, 5], [7, -4], [-4, -9]]) {
+    const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 4.6, 6), darkMat);
+    cable.position.set(fx, 10.7, fz);
     g.add(cable);
     const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.65, 0.25, 12), fixtureMat);
-    lamp.position.set(fx, 6.6, fz);
+    lamp.position.set(fx, 9.4, fz);
     g.add(lamp);
   }
 
@@ -637,11 +637,11 @@ function buildHabitat(scene, pickups, assets) {
   const rand = mulberry32(999);
   const spots = [];
   let guard = 0;
-  while (spots.length < 14 && guard++ < 600) {
-    const a = rand() * Math.PI * 2, r = 3 + rand() * 9;
+  while (spots.length < 16 && guard++ < 800) {
+    const a = rand() * Math.PI * 2, r = 4 + rand() * 12;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
-    if (Math.abs(x) < 2.2 && z < -1) continue;          // keep door path clear
-    if (Math.hypot(x, z) > 12.3) continue;               // stay inside the dome
+    if (Math.abs(x) < 2.6 && z < -1) continue;          // keep door path clear
+    if (Math.hypot(x, z) > 16.4) continue;               // stay inside the dome
     if (spots.every((s) => Math.hypot(s.x - x, s.z - z) > 2.6)) spots.push({ x, z });
   }
   const potGeo = new THREE.CylinderGeometry(0.55, 0.42, 0.55, 10);
@@ -737,8 +737,9 @@ function buildHabitat(scene, pickups, assets) {
   // interior grove — small trees inside the dome
   if (assets && assets.trees.length) {
     const treeSpots = [
-      [-9, 6], [7.5, 7.5], [-9.5, -6], [9, -2.5], [3, 9.5], [-3, 9],
-      [-6, -9], [6.5, -9.5], [0, 4], [-4.5, 1.5],
+      [-13, 8], [11, 11], [-13, -7], [12, -5], [5, 14], [-4, 14],
+      [-11, -13], [13, -11], [0, 6], [-6, 2], [15, 2], [-15, -1],
+      [7, -13], [-8, -14],
     ];
     treeSpots.forEach(([x, z], i) => {
       const t = assets.trees[i % assets.trees.length].clone(true);
@@ -859,7 +860,7 @@ function buildHabitat(scene, pickups, assets) {
 
 // ---------- fuel station (just outside the airlock) ----------
 function buildRefuel(scene) {
-  const x = 6.5, z = -17.5;
+  const x = 8, z = -22.5;
   const y = heightAt(x, z);
   const g = new THREE.Group();
   g.position.set(x, y, z);
@@ -979,7 +980,7 @@ export function createWorld(scene, camera, assets) {
         const dd = playerPos.distanceTo(doorWorld);
         const target = (dd < 5.5 && doorUnlocked) ? 1 : 0;
         habitat.doorT += (target - habitat.doorT) * Math.min(1, dt * 4);
-        habitat.door.position.x = habitat.doorT * 3.8;
+        habitat.door.position.x = habitat.doorT * 3.4;
       }
 
       // pickups bob & spin; respawn logic handled in main via timer

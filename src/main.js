@@ -411,6 +411,9 @@ function chooseSuit(i) {
   closeSuitMenu();
   suitname.textContent = 'SUIT: ' + suit.name;
 }
+document.querySelectorAll('#suitpanel .suit').forEach((el) =>
+  el.addEventListener('click', (e) => { e.stopPropagation(); chooseSuit(Number(el.dataset.i)); })
+);
 
 function restart() {
   setCamo(false);
