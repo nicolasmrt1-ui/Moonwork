@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 
@@ -6,11 +7,9 @@ const fbxLoader = new FBXLoader();
 const load = (url) => new Promise((res, rej) => loader.load(url, res, undefined, rej));
 const loadFBX = (url) => new Promise((res, rej) => fbxLoader.load(url, res, undefined, rej));
 
-const TREE_FILES = [
-  'tree_single_A', 'tree_single_B',
-  'trees_A_medium', 'trees_A_large',
-  'trees_B_medium', 'trees_B_large',
-];
+// dome vegetation — Skywolf CC0Tree FBX trees
+const NATURE_FILES = ['SM_DeadPineTree', 'SM_Pine_Tree', 'SM_Tree_Rounded'];
+
 const ROCK_FILES = ['rock_A', 'rock_B', 'rocks_A', 'rocks_B'];
 
 // playable character skins (OpenGame character DB — rigged + animated GLBs)
@@ -34,7 +33,7 @@ export async function loadAssets() {
   const [robot, rogue, ...rest] = await Promise.all([
     loadFBX('/assets/characters/Robot.fbx').catch(() => null),
     load('/assets/characters/Rogue_Hooded.glb'),
-    ...TREE_FILES.map((f) => load(`/assets/trees/${f}.gltf`)),
+    ...NATURE_FILES.map((f) => loadFBX(`/assets/nature/${f}.fbx`).catch(() => null)),
     ...ROCK_FILES.map((f) => load(`/assets/rocks/${f}.gltf`)),
     load('/assets/props/lander_A.gltf'),
     load('/assets/props/solarpanel.gltf'),
@@ -43,12 +42,13 @@ export async function loadAssets() {
     ...CHAR_FILES.map((f) => load(`/assets/characters/${f}.glb`).catch(() => null)),
   ]);
 
-  const off = TREE_FILES.length + ROCK_FILES.length;
-  const treeGltfs = rest.slice(0, TREE_FILES.length);
-  const rockGltfs = rest.slice(TREE_FILES.length, TREE_FILES.length + ROCK_FILES.length);
-  const [lander, solar, turbine] = rest.slice(off, off + 3);
-  const baseGltfs = rest.slice(off + 3, off + 3 + BASE_FILES.length);
-  const charGltfs = rest.slice(off + 3 + BASE_FILES.length);
+  const nature = rest.slice(0, NATURE_FILES.length).filter(Boolean);
+  const rocksStart = NATURE_FILES.length;
+  const rockGltfs = rest.slice(rocksStart, rocksStart + ROCK_FILES.length);
+  const propsStart = rocksStart + ROCK_FILES.length;
+  const [lander, solar, turbine] = rest.slice(propsStart, propsStart + 3);
+  const baseGltfs = rest.slice(propsStart + 3, propsStart + 3 + BASE_FILES.length);
+  const charGltfs = rest.slice(propsStart + 3 + BASE_FILES.length);
   const base = {};
   BASE_FILES.forEach((f, i) => { if (baseGltfs[i]) base[f] = baseGltfs[i].scene; });
 
@@ -63,10 +63,23 @@ export async function loadAssets() {
       : { name: 'Rogue', scene: rogue.scene, animations: rogue.animations || [] });
   }
 
+  // normalize CC0Tree FBX trees: ~3m tall, base at y=0, centered on x/z
+  const trees = nature.map((fbx) => {
+    fbx.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(fbx);
+    const size = box.getSize(new THREE.Vector3());
+    const s = 3 / Math.max(size.y, 0.001);
+    const cx = (box.min.x + box.max.x) / 2;
+    const cz = (box.min.z + box.max.z) / 2;
+    fbx.scale.multiplyScalar(s);
+    fbx.position.set(-cx * s, -box.min.y * s, -cz * s);
+    return fbx;
+  });
+
   return {
     characters,
     character: characters[0],
-    trees: treeGltfs.map((g) => g.scene),
+    trees,
     rocks: rockGltfs.map((g) => g.scene),
     props: { lander: lander.scene, solar: solar.scene, turbine: turbine.scene },
     base,

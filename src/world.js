@@ -682,11 +682,12 @@ function buildHabitat(scene, pickups, assets) {
   if (assets && assets.trees.length) {
     const treeSpots = [
       [-9, 6], [7.5, 7.5], [-9.5, -6], [9, -2.5], [3, 9.5], [-3, 9],
+      [-6, -9], [6.5, -9.5], [0, 4], [-4.5, 1.5],
     ];
     treeSpots.forEach(([x, z], i) => {
       const t = assets.trees[i % assets.trees.length].clone(true);
       prepModel(t);
-      t.scale.setScalar(0.5 + rand() * 0.2);
+      t.scale.setScalar(0.9 + rand() * 0.4);
       t.position.set(x, 0.05, z);
       t.rotation.y = rand() * Math.PI * 2;
       g.add(t);
