@@ -14,7 +14,10 @@ const TREE_FILES = [
 const ROCK_FILES = ['rock_A', 'rock_B', 'rocks_A', 'rocks_B'];
 
 // playable character skins (OpenGame character DB — rigged + animated GLBs)
-const CHAR_FILES = ['ivo_reed', 'venn_echo', 'joonho_paik', 'calvin_greaves'];
+const CHAR_FILES = [
+  'ivo_reed', 'venn_echo', 'joonho_paik', 'calvin_greaves',
+  'vex_takeda', 'svetlana_sokolova', 'beatriz_costa', 'vashka_soryx',
+];
 
 // KayKit Space Base Bits — moon outpost kit
 const BASE_FILES = [

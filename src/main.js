@@ -293,7 +293,7 @@ function closeSkillMenu() {
 addEventListener('keydown', (e) => {
   if (e.code === 'Space') e.preventDefault();
   keys.add(e.code);
-  if (state === 'menu' && /^Digit[1-4]$/.test(e.code)) selectSkin(Number(e.code.slice(-1)) - 1);
+  if (state === 'menu' && /^Digit[1-8]$/.test(e.code)) selectSkin(Number(e.code.slice(-1)) - 1);
   if (e.code === 'KeyR' && state === 'dead') restart();
   if (suitMenuOpen && ['Digit1', 'Digit2', 'Digit3'].includes(e.code)) {
     chooseSuit(Number(e.code.slice(-1)) - 1);
