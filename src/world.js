@@ -524,11 +524,11 @@ function buildHabitat(scene, pickups, assets) {
   g.position.set(cx, gy, cz);
   scene.add(g);
 
-  // glass dome
+  // glass dome — unlit material: lit materials shade the backfaces black (curtain artifacts)
   const glass = new THREE.Mesh(
     new THREE.SphereGeometry(R, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2),
-    new THREE.MeshPhongMaterial({
-      color: 0xa8dcff, transparent: true, opacity: 0.13,
+    new THREE.MeshBasicMaterial({
+      color: 0xa8dcff, transparent: true, opacity: 0.10,
       side: THREE.DoubleSide, depthWrite: false,
     })
   );
