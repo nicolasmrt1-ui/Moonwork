@@ -410,6 +410,9 @@ function tick() {
 }
 tick();
 
+// debug hook (dev only)
+window.__game = { scene, camera, player, world, renderer, THREE };
+
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();

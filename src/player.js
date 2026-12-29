@@ -36,6 +36,7 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
 
     model = skeletonClone(char.scene);
     // normalize: ~1.7m tall, feet at y=0, centered
+    model.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(model);
     const h = box.max.y - box.min.y || 1;
     const s = 1.7 / h;
