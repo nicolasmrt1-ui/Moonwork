@@ -691,24 +691,6 @@ function buildHabitat(scene, pickups, assets) {
     g.add(inst);
   }
 
-  // interior grove — small trees inside the dome
-  if (assets && assets.trees.length) {
-    const treeSpots = [
-      [-13, 8], [11, 11], [-13, -7], [12, -5], [5, 14], [-4, 14],
-      [-11, -13], [13, -11], [0, 6], [-6, 2], [15, 2], [-15, -1],
-      [7, -13], [-8, -14],
-    ];
-    treeSpots.forEach(([x, z], i) => {
-      const t = assets.trees[i % assets.trees.length].clone(true);
-      prepModel(t);
-      t.scale.setScalar(0.55 + rand() * 0.35);
-      t.position.set(x, 0.05, z);
-      t.rotation.y = rand() * Math.PI * 2;
-      g.add(t);
-      colliders.push({ x: cx + x, z: cz + z, r: 0.7 });
-    });
-  }
-
   // ---- med bay (SE interior) ----
   const med = { x: 7, z: -6.5 };
   const medX = cx + med.x, medZ = cz + med.z;

@@ -1,14 +1,7 @@
-import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 
 const loader = new GLTFLoader();
-const fbxLoader = new FBXLoader();
 const load = (url) => new Promise((res, rej) => loader.load(url, res, undefined, rej));
-const loadFBX = (url) => new Promise((res, rej) => fbxLoader.load(url, res, undefined, rej));
-
-// dome vegetation — Skywolf CC0Tree FBX trees
-const NATURE_FILES = ['SM_DeadPineTree', 'SM_Pine_Tree', 'SM_Tree_Rounded'];
 
 const ROCK_FILES = ['rock_A', 'rock_B', 'rocks_A', 'rocks_B'];
 
@@ -31,7 +24,6 @@ const BASE_FILES = [
 
 export async function loadAssets() {
   const rest = await Promise.all([
-    ...NATURE_FILES.map((f) => loadFBX(`/assets/nature/${f}.fbx`).catch(() => null)),
     ...ROCK_FILES.map((f) => load(`/assets/rocks/${f}.gltf`)),
     load('/assets/props/lander_A.gltf'),
     load('/assets/props/solarpanel.gltf'),
@@ -40,10 +32,8 @@ export async function loadAssets() {
     ...CHAR_FILES.map((f) => load(`/assets/characters/${f}.glb`).catch(() => null)),
   ]);
 
-  const nature = rest.slice(0, NATURE_FILES.length).filter(Boolean);
-  const rocksStart = NATURE_FILES.length;
-  const rockGltfs = rest.slice(rocksStart, rocksStart + ROCK_FILES.length);
-  const propsStart = rocksStart + ROCK_FILES.length;
+  const rockGltfs = rest.slice(0, ROCK_FILES.length);
+  const propsStart = ROCK_FILES.length;
   const [lander, solar, turbine] = rest.slice(propsStart, propsStart + 3);
   const baseGltfs = rest.slice(propsStart + 3, propsStart + 3 + BASE_FILES.length);
   const charGltfs = rest.slice(propsStart + 3 + BASE_FILES.length);
@@ -56,23 +46,9 @@ export async function loadAssets() {
     return g ? { name, scene: g.scene, animations: g.animations || [] } : null;
   }).filter(Boolean);
 
-  // normalize CC0Tree FBX trees: ~3m tall, base at y=0, centered on x/z
-  const trees = nature.map((fbx) => {
-    fbx.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(fbx);
-    const size = box.getSize(new THREE.Vector3());
-    const s = 3 / Math.max(size.y, 0.001);
-    const cx = (box.min.x + box.max.x) / 2;
-    const cz = (box.min.z + box.max.z) / 2;
-    fbx.scale.multiplyScalar(s);
-    fbx.position.set(-cx * s, -box.min.y * s, -cz * s);
-    return fbx;
-  });
-
   return {
     characters,
     character: characters[0],
-    trees,
     rocks: rockGltfs.map((g) => g.scene),
     props: { lander: lander.scene, solar: solar.scene, turbine: turbine.scene },
     base,
