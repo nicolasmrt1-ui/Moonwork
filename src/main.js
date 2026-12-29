@@ -479,7 +479,11 @@ function tick() {
       const moveZ = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
       const spaceHeld = keys.has('Space');
       const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
-      player.update(dt, camYaw, moveX, moveZ, spaceHeld, sprint, fuel > 0);
+      // no jetpack inside the dome — suit isn't equipped indoors
+      const h = world.habitat;
+      const pp = player.state.pos;
+      const insideDome = Math.hypot(pp.x - h.cx, pp.z - h.cz) < h.R - 0.5;
+      player.update(dt, camYaw, moveX, moveZ, spaceHeld, sprint, fuel > 0 && !insideDome);
       resolveCollisions();
       updateCamera(dt);
       updateGameplay(dt, t);
