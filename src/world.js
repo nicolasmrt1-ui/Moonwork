@@ -49,6 +49,31 @@ const ECLIPSE_HI = Math.cos(0.7 * Math.PI / 180);  // full effect inside ~0.7 de
 // Starts aligned with Earth (+X): t=0 is a total-eclipse full moon.
 export const SUN_DIR = new THREE.Vector3(1, 0, 0);
 const SUN_DIST = 7800; // within camera far plane; sprite sized for ~0.53 deg
+const SKY_R = 8500;    // star sphere radius — inside camera far (9000)
+
+// ---------- celestial orientation ----------
+// The NASA map is in celestial coordinates (RA/Dec, J2000). Our world
+// frame has the lunar equator as the XZ plane (+Y = lunar north pole,
+// ≈ ecliptic north pole — the real 1.5 deg axial tilt is neglected).
+// For the sky to be placed correctly, the north ecliptic pole
+// (RA 18h, Dec +66.56 deg) must sit on world +Y.
+// SphereGeometry UVs: u=0 at local -X increasing toward +Z, v=1 at +Y.
+// The map is plate carrée: 0h RA at image center, RA increases leftward
+// (decreasing u); Dec +90 at the top (v=1).
+function celestialDir(raHours, decDeg) {
+  const phi = (0.5 - raHours / 24) * TAU;
+  const theta = (90 - decDeg) * Math.PI / 180;
+  return new THREE.Vector3(
+    -Math.cos(phi) * Math.sin(theta),
+    Math.cos(theta),
+    Math.sin(phi) * Math.sin(theta),
+  );
+}
+const NEP_LOCAL = celestialDir(18, 66.56);          // north ecliptic pole, texture space
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+const Q_ALIGN = new THREE.Quaternion().setFromUnitVectors(NEP_LOCAL, WORLD_UP);
+const Q_SPIN = new THREE.Quaternion();               // scratch
+const AXIS_NEP = NEP_LOCAL.clone();                  // spin axis in texture space
 
 // ---------- spherical moon terrain ----------
 // the world is a globe of radius MOON_R centered on the origin; heightAtDir
@@ -317,11 +342,20 @@ function buildSky(scene) {
 
   // Real cosmic background: NASA SVS "Milkyway 2020" deep star map —
   // 1.7 billion stars (Hipparcos-2, Tycho-2, Gaia DR2) plus diffuse
-  // galactic light, equirectangular celestial coordinates.
+  // galactic light, on an inside-out sphere so it can rotate with the
+  // correct celestial orientation (Q_ALIGN puts the ecliptic plane on
+  // the lunar equator; update() spins it once per sidereal month).
   const starTex = new THREE.TextureLoader().load('/assets/sky/milkyway_2020.jpg');
   starTex.colorSpace = THREE.SRGBColorSpace;
-  starTex.mapping = THREE.EquirectangularReflectionMapping;
-  scene.background = starTex;
+  starTex.wrapS = THREE.RepeatWrapping;
+  const starMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(SKY_R, 96, 48),
+    new THREE.MeshBasicMaterial({ map: starTex, side: THREE.BackSide, fog: false }),
+  );
+  starMesh.material.toneMapped = false;
+  starMesh.frustumCulled = false;
+  starMesh.quaternion.copy(Q_ALIGN);
+  sky.add(starMesh);
 
   // Earth — NASA Artemis II photograph as a camera-facing sprite.
   // IRL orientation: the moon's near side (lon 0) faces +X, and Earth
@@ -366,7 +400,7 @@ function buildSky(scene) {
   sky.add(sunGroup);
 
   scene.add(sky); // world-anchored, not camera-anchored — Earth parallaxes as you move
-  return { sky, earth, earthGroup, sun: sunGroup };
+  return { sky, earth, earthGroup, sun: sunGroup, starMesh };
 }
 
 // ---------- lights ----------
@@ -504,6 +538,12 @@ export function createWorld(scene) {
         sx * ux + sy * uy + sz * uz,
         sx * zx + sy * zy + sz * zz,
       ).normalize();
+
+      // stars: the celestial sphere rotates once per sidereal month about
+      // the lunar polar axis. In the co-rotating world frame that motion
+      // is retrograde, so the spin angle is -u (u = orbital angle).
+      Q_SPIN.setFromAxisAngle(AXIS_NEP, -u);
+      sky.starMesh.quaternion.copy(Q_ALIGN).multiply(Q_SPIN);
 
       // sprites follow the ephemeris
       sky.sun.position.copy(SUN_DIR).multiplyScalar(SUN_DIST);
