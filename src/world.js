@@ -30,6 +30,12 @@ function equirectTex(url, srgb) {
 const MOON_COLOR = equirectTex('/assets/terrain/moon_color.png', true);
 const MOON_NORMAL = equirectTex('/assets/terrain/moon_normal.png', false);
 
+// Sun direction: ~1.6 deg off the Earth axis -> Sun-Earth-Moon nearly
+// collinear, so Earth's shadow falls across the moon (partial eclipse).
+// A directional light is already "at scale" (parallel rays).
+export const SUN_DIR = new THREE.Vector3(1, 0.02, 0.02).normalize();
+const SUN_DIST = 7800; // within camera far plane; sprite sized for ~0.53 deg
+
 // ---------- seeded RNG (stars) ----------
 function mulberry32(seed) {
   return function () {
@@ -338,8 +344,41 @@ function buildSky(scene) {
   earthGroup.add(earth);
 
   sky.add(earthGroup);
+
+  // Sun — real angular size (~0.53 deg) at eclipse-aligned direction,
+  // plus a soft glare glow. Currently hidden behind Earth's disk, which
+  // is exactly what a lunar eclipse looks like from the surface.
+  const sunGroup = new THREE.Group();
+  sunGroup.position.copy(SUN_DIR).multiplyScalar(SUN_DIST);
+  const sunCv = document.createElement('canvas');
+  sunCv.width = sunCv.height = 256;
+  const sctx = sunCv.getContext('2d');
+  const sg = sctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+  sg.addColorStop(0, 'rgba(255,252,240,1)');
+  sg.addColorStop(0.12, 'rgba(255,244,214,0.95)');
+  sg.addColorStop(0.35, 'rgba(255,214,140,0.28)');
+  sg.addColorStop(1, 'rgba(255,200,110,0)');
+  sctx.fillStyle = sg;
+  sctx.fillRect(0, 0, 256, 256);
+  const sunTex = new THREE.CanvasTexture(sunCv);
+  sunTex.colorSpace = THREE.SRGBColorSpace;
+  const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: sunTex, color: 0xffd9a0, transparent: true, opacity: 0.55,
+    blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+  }));
+  sunGlow.scale.set(620, 620, 1);
+  sunGlow.renderOrder = -1;
+  sunGlow.frustumCulled = false;
+  const sunCore = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: sunTex, transparent: true, depthWrite: false, fog: false,
+  }));
+  sunCore.scale.set(72, 72, 1); // ~0.53 deg at SUN_DIST — true solar scale
+  sunCore.frustumCulled = false;
+  sunGroup.add(sunGlow, sunCore);
+  sky.add(sunGroup);
+
   scene.add(sky); // world-anchored, not camera-anchored — Earth parallaxes as you move
-  return { sky, earth, stars };
+  return { sky, earth, stars, sun: sunGroup };
 }
 
 // ---------- lights ----------
@@ -358,7 +397,7 @@ function buildLights(scene, playerPos) {
   const ambient = new THREE.AmbientLight(0x334466, 0.25);
   const hemi = new THREE.HemisphereLight(0x8899bb, 0x221133, 0.3);
   // earthshine: faint blue fill from the Earth direction
-  const earthshine = new THREE.DirectionalLight(0x5577ff, 0.18);
+  const earthshine = new THREE.DirectionalLight(0x5577ff, 0.3);
   earthshine.position.set(2800, 0, 0);
   scene.add(ambient, hemi, earthshine);
   return { sun, ambient, hemi, earthshine };
@@ -377,11 +416,25 @@ function buildTerrain() {
     posAttr.setXYZ(i, dx * (MOON_R + h), dy * (MOON_R + h), dz * (MOON_R + h));
   }
   geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshStandardMaterial({
     map: MOON_COLOR, normalMap: MOON_NORMAL,
     normalScale: new THREE.Vector2(1.4, 1.4),
     roughness: 1.0, metalness: 0.0,
-  }));
+  });
+  // Earth's shadow: penumbral dimming centered on the sub-Earth point (+X).
+  // With the sun ~1.6 deg off-axis the moon sits in the penumbra — direct
+  // sunlight fades toward the Earth-facing hemisphere, earthshine remains.
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMoonDir;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMoonDir = normalize(position);');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMoonDir;')
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        float _ecl = smoothstep(${Math.cos(THREE.MathUtils.degToRad(75))}, ${Math.cos(THREE.MathUtils.degToRad(35))}, dot(normalize(vMoonDir), vec3(1.0, 0.0, 0.0)));
+        reflectedLight.directDiffuse *= (1.0 - _ecl * 0.45);`);
+  };
+  const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   return mesh;
 }
@@ -405,8 +458,8 @@ export function createWorld(scene) {
     lights,
 
     update(dt, t, playerPos) {
-      // sun near the Earth direction -> near-full phase, like Earth-view
-      const sunDir = new THREE.Vector3(1, 0.35, 0.2).normalize();
+      // eclipse geometry: sun ~1.6 deg off the Earth axis
+      const sunDir = SUN_DIR;
       const { sun, ambient, hemi } = lights;
       sun.position.copy(playerPos).addScaledVector(sunDir, 300);
       sun.target.position.copy(playerPos);
