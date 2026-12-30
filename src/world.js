@@ -50,16 +50,6 @@ const ECLIPSE_HI = Math.cos(0.7 * Math.PI / 180);  // full effect inside ~0.7 de
 export const SUN_DIR = new THREE.Vector3(1, 0, 0);
 const SUN_DIST = 7800; // within camera far plane; sprite sized for ~0.53 deg
 
-// ---------- seeded RNG (stars) ----------
-function mulberry32(seed) {
-  return function () {
-    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 // ---------- spherical moon terrain ----------
 // the world is a globe of radius MOON_R centered on the origin; heightAtDir
 // bilinear-samples the real LOLA DEM, shared by mesh + gameplay so
@@ -320,36 +310,18 @@ function makeEarthSprite() {
   return group;
 }
 
-// ---------- sky: stars, Earth ----------
+// ---------- sky: real starfield, Earth, Sun ----------
 function buildSky(scene) {
   const sky = new THREE.Group();
   sky.name = 'sky';
 
-  // stars
-  const starCount = 2500;
-  const pos = new Float32Array(starCount * 3);
-  const col = new Float32Array(starCount * 3);
-  const rand = mulberry32(2024);
-  for (let i = 0; i < starCount; i++) {
-    // random point on sphere shell
-    const u = rand() * 2 - 1, th = rand() * Math.PI * 2;
-    const s = Math.sqrt(1 - u * u), r = 3800;
-    pos[i * 3] = s * Math.cos(th) * r;
-    pos[i * 3 + 1] = u * r;
-    pos[i * 3 + 2] = s * Math.sin(th) * r;
-    const b = 0.5 + rand() * 0.5;
-    const warm = rand() * 0.3;
-    col[i * 3] = b; col[i * 3 + 1] = b * (1 - warm * 0.4); col[i * 3 + 2] = b * (1 - warm);
-  }
-  const starGeo = new THREE.BufferGeometry();
-  starGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  starGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
-    size: 2.2, vertexColors: true, sizeAttenuation: false,
-    transparent: true, opacity: 0.16, depthWrite: false, fog: false,
-  }));
-  stars.frustumCulled = false;
-  sky.add(stars);
+  // Real cosmic background: NASA SVS "Milkyway 2020" deep star map —
+  // 1.7 billion stars (Hipparcos-2, Tycho-2, Gaia DR2) plus diffuse
+  // galactic light, equirectangular celestial coordinates.
+  const starTex = new THREE.TextureLoader().load('/assets/sky/milkyway_2020.jpg');
+  starTex.colorSpace = THREE.SRGBColorSpace;
+  starTex.mapping = THREE.EquirectangularReflectionMapping;
+  scene.background = starTex;
 
   // Earth — NASA Artemis II photograph as a camera-facing sprite.
   // IRL orientation: the moon's near side (lon 0) faces +X, and Earth
@@ -394,7 +366,7 @@ function buildSky(scene) {
   sky.add(sunGroup);
 
   scene.add(sky); // world-anchored, not camera-anchored — Earth parallaxes as you move
-  return { sky, earth, earthGroup, stars, sun: sunGroup };
+  return { sky, earth, earthGroup, sun: sunGroup };
 }
 
 // ---------- lights ----------
