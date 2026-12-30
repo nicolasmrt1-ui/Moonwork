@@ -200,7 +200,7 @@ function makeEarthSprite() {
     const scale = rPhoto / diskR;
     const half = S / 2;
 
-    const NIGHT = [5, 11, 26]; // opaque near-black — hides stars behind
+    const NIGHT = [14, 28, 56]; // opaque dark navy night side — hides stars
     const samplePhoto = (fx, fy) => {
       const x0 = Math.floor(fx), y0 = Math.floor(fy);
       if (x0 < 0 || y0 < 0 || x0 >= W - 1 || y0 >= H - 1) return null;
