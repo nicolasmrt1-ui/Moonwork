@@ -125,9 +125,38 @@ function makeEarthSprite() {
     const ctx = cv.getContext('2d');
     ctx.drawImage(img, 0, 0);
     const d = ctx.getImageData(0, 0, cv.width, cv.height);
-    for (let i = 0; i < d.data.length; i += 4) {
-      const l = 0.3 * d.data[i] + 0.5 * d.data[i + 1] + 0.2 * d.data[i + 2];
-      if (l < 16) d.data[i + 3] = 0; // space black -> transparent
+
+    // space = dark pixels connected to the image border (flood fill). Everything
+    // else — including Earth's shadowed night side — stays opaque, so the
+    // terminator comes from the photo instead of a hard luminance cutoff.
+    const F = 2, MW = Math.ceil(cv.width / F), MH = Math.ceil(cv.height / F);
+    const dark = new Uint8Array(MW * MH);
+    for (let cy = 0; cy < MH; cy++) {
+      for (let cx = 0; cx < MW; cx++) {
+        const px = Math.min(cv.width - 1, cx * F), py = Math.min(cv.height - 1, cy * F);
+        const i = (py * cv.width + px) * 4;
+        const l = 0.3 * d.data[i] + 0.5 * d.data[i + 1] + 0.2 * d.data[i + 2];
+        dark[cy * MW + cx] = l < 22 ? 1 : 0;
+      }
+    }
+    const space = new Uint8Array(MW * MH);
+    const stack = [];
+    const seed = (cx, cy) => { const i = cy * MW + cx; if (dark[i] && !space[i]) { space[i] = 1; stack.push(i); } };
+    for (let cx = 0; cx < MW; cx++) { seed(cx, 0); seed(cx, MH - 1); }
+    for (let cy = 0; cy < MH; cy++) { seed(0, cy); seed(MW - 1, cy); }
+    while (stack.length) {
+      const i = stack.pop();
+      const cx = i % MW, cy = (i / MW) | 0;
+      if (cx > 0) seed(cx - 1, cy);
+      if (cx < MW - 1) seed(cx + 1, cy);
+      if (cy > 0) seed(cx, cy - 1);
+      if (cy < MH - 1) seed(cx, cy + 1);
+    }
+    for (let py = 0; py < cv.height; py++) {
+      const row = (py / F) | 0;
+      for (let px = 0; px < cv.width; px++) {
+        if (space[row * MW + ((px / F) | 0)]) d.data[(py * cv.width + px) * 4 + 3] = 0;
+      }
     }
     ctx.putImageData(d, 0, 0);
     const tex = new THREE.CanvasTexture(cv);
