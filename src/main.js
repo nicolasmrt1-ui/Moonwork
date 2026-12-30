@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import './style.css';
 import { loadAssets } from './assets.js';
 import { createWorld, loadMoonData, loadEarthData } from './world.js';
-import { createPlayer, buildCharacterModel, surfaceBasis } from './player.js';
+import { createPlayer, buildCharacterModel, surfaceBasis, CHAR_SCALE } from './player.js';
 
 function fatal(msg) {
   console.error('[Moonwork]', msg);
@@ -70,7 +70,7 @@ const abilHackEl = document.getElementById('abil-hack');
 
 // ---------- game state ----------
 let state = 'menu'; // menu | playing | paused | dead
-let camYaw = 0, camPitch = -0.15, camDist = 5.5;
+let camYaw = 0, camPitch = -0.15, camDist = 3.0;
 let hp = 100, hpMax = 100;
 const keys = new Set();
 let hintTimer = 0;
@@ -101,8 +101,8 @@ function renderPortraits() {
   const key = new THREE.DirectionalLight(0xffffff, 2.4); key.position.set(2, 3, 3); pScene.add(key);
   const rim = new THREE.DirectionalLight(0x66aaff, 1.2); rim.position.set(-2, 2, -2); pScene.add(rim);
   const pc = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
-  pc.position.set(0, 1.3, 3.1);
-  pc.lookAt(0, 0.85, 0);
+  pc.position.set(0, 0.75, 1.8);
+  pc.lookAt(0, 0.5, 0);
 
   const prevSize = renderer.getSize(new THREE.Vector2());
   renderer.setSize(256, 256, false);
@@ -136,13 +136,13 @@ const ABIL = {
 };
 let fovKick = 0, blinkHide = 0;
 const camoShield = new THREE.Mesh(
-  new THREE.SphereGeometry(0.95, 18, 12),
+  new THREE.SphereGeometry(0.95 * CHAR_SCALE, 18, 12),
   new THREE.MeshBasicMaterial({
     color: 0x55ddff, transparent: true, opacity: 0.10,
     blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide,
   })
 );
-camoShield.position.y = 0.9;
+camoShield.position.y = 0.9 * CHAR_SCALE;
 player.group.add(camoShield);
 camoShield.visible = false;
 const camoMats = new Map();
@@ -181,7 +181,7 @@ function tryBlink() {
   if (dir.lengthSq() < 1e-6) dir.copy(heading);
   dir.normalize();
   // teleport along the tangent, then re-seat on the surface
-  p.addScaledVector(dir, 4.5);
+  p.addScaledVector(dir, 4.5 * CHAR_SCALE);
   const d = p.clone().normalize();
   const q = world.sampleTerrain(d.x, d.y, d.z);
   p.copy(d).multiplyScalar(world.moonRadius + q.h)
@@ -190,7 +190,7 @@ function tryBlink() {
   blinkHide = 0.16;
   fovKick = 9;
   const ringPos = p.clone().addScaledVector(up, -(player.EYE_HEIGHT - 0.15));
-  spawnRing(ringPos.x, ringPos.y, ringPos.z, 7, 0.45, 0x55eeff, up);
+  spawnRing(ringPos.x, ringPos.y, ringPos.z, 7 * CHAR_SCALE, 0.45, 0x55eeff, up);
 }
 
 function setCamo(on) {
@@ -218,7 +218,7 @@ function tryHack() {
   hp = Math.min(hpMax, hp + 15);
   const up = p.clone().normalize();
   const ringPos = p.clone().addScaledVector(up, -(player.EYE_HEIGHT - 0.3));
-  spawnRing(ringPos.x, ringPos.y, ringPos.z, 12, 0.7, 0x55eeff, up);
+  spawnRing(ringPos.x, ringPos.y, ringPos.z, 12 * CHAR_SCALE, 0.7, 0x55eeff, up);
 }
 
 // ---------- input ----------
@@ -248,7 +248,7 @@ document.addEventListener('mousemove', (e) => {
 
 addEventListener('wheel', (e) => {
   if (state !== 'playing') return;
-  camDist = THREE.MathUtils.clamp(camDist + e.deltaY * 0.01, 2.2, 12);
+  camDist = THREE.MathUtils.clamp(camDist + e.deltaY * 0.01, 1.2, 6.6);
 }, { passive: true });
 
 document.addEventListener('pointerlockchange', () => {
@@ -320,7 +320,7 @@ const _WORLD_UP = new THREE.Vector3(0, 1, 0);
 
 function updateCamera(dt) {
   const head = player.state.pos;
-  const dist = camDist, shoulder = 0.55; // ~shoulder width of a 1.8 m male
+  const dist = camDist, shoulder = 0.55 * CHAR_SCALE;
   const { up, heading, right } = surfaceBasis(head, camYaw);
   const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
 
@@ -329,11 +329,11 @@ function updateCamera(dt) {
   _camPos.copy(head)
     .addScaledVector(_fwd, -dist)
     .addScaledVector(right, shoulder)
-    .addScaledVector(up, 0.35);
+    .addScaledVector(up, 0.35 * CHAR_SCALE);
 
   // keep camera above terrain (radial clamp)
   _camDir.copy(_camPos).normalize();
-  const camSurf = world.surfaceRadius(_camDir.x, _camDir.y, _camDir.z) + 0.6;
+  const camSurf = world.surfaceRadius(_camDir.x, _camDir.y, _camDir.z) + 0.35;
   if (_camPos.length() < camSurf) _camPos.copy(_camDir).multiplyScalar(camSurf);
 
   // smooth follow
@@ -351,7 +351,7 @@ function menuCamera(t) {
   const a = t * 0.08;
   _menuDir.copy(sd).multiplyScalar(Math.cos(a)).addScaledVector(_menuPerp, Math.sin(a)).normalize();
   const surf = world.surfaceRadius(_menuDir.x, _menuDir.y, _menuDir.z);
-  camera.position.copy(_menuDir).multiplyScalar(surf + 22);
+  camera.position.copy(_menuDir).multiplyScalar(surf + 22 * CHAR_SCALE);
   const lookDir = sd.clone().multiplyScalar(surf);
   camera.up.copy(sd);
   camera.lookAt(lookDir.x, lookDir.y, lookDir.z);

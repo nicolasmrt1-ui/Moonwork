@@ -3,16 +3,19 @@ import { clone as skeletonClone } from 'three/addons/utils/SkeletonUtils.js';
 
 // 1 world unit = 1 meter. Real lunar gravity is 1.62 m/s^2 — jumps are
 // properly floaty and falls are gentle, just like the Apollo footage.
+// CHAR_SCALE shrinks the whole human frame (~1.0 m) so the character reads
+// right against moon-sized terrain; speeds/steps/eye scale with it.
+export const CHAR_SCALE = 0.55;
 const GRAVITY = -1.62;
-const JUMP_VEL = 3.0;          // ~2.8 m apex at lunar g
+const JUMP_VEL = 3.0 * Math.sqrt(CHAR_SCALE); // apex ∝ height — stays floaty
 const JUMP_COOLDOWN = 0.28;
-const WALK_SPEED = 4.5;        // brisk jog in m/s; sprint x1.8 ≈ 8.1
+const WALK_SPEED = 4.5 * CHAR_SCALE;   // ~2.5 body-lengths/s, like before
 const SPRINT_MULT = 1.8;
-const EYE_HEIGHT = 1.62;       // eye line of a 1.80 m male
+const EYE_HEIGHT = 1.62 * CHAR_SCALE;  // eye line of a ~1.0 m character
 const MAX_SLOPE = Math.tan(THREE.MathUtils.degToRad(52)); // steepest walkable grade
-const STEP_UP = 0.55;     // max ledge rise the walker can step onto
-const SNAP_DOWN = 0.9;    // max drop snapped to before going airborne
-const SUBSTEP_DIST = 0.45; // max units per collision substep
+const STEP_UP = 0.55 * CHAR_SCALE;     // max ledge rise the walker can step onto
+const SNAP_DOWN = 0.9 * CHAR_SCALE;    // max drop snapped to before going airborne
+const SUBSTEP_DIST = 0.45 * CHAR_SCALE; // max units per collision substep
 
 // ---- spherical surface frame ----
 // the moon is a globe centered on the origin; "up" is the radial direction.
@@ -59,11 +62,11 @@ function resolveClip(char, key) {
 // clone + normalize a skin's body, attach hairstyle meshes to the Head bone
 export function buildCharacterModel(char) {
   const model = skeletonClone(char.scene);
-  // normalize: 1.80 m tall, feet at y=0, centered
+  // normalize: ~1.0 m tall, feet at y=0, centered
   model.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(model);
   const h = box.max.y - box.min.y || 1;
-  const s = 1.8 / h;
+  const s = 1.8 * CHAR_SCALE / h;
   model.scale.setScalar(s);
   model.position.sub(new THREE.Vector3(
     (box.min.x + box.max.x) / 2 * s,
@@ -267,12 +270,13 @@ export function createPlayer(scene, world, spawnDir, character = null) {
         remaining -= dtSub;
         _dir.copy(state.pos).addScaledVector(state.vel, dtSub).normalize();
         const q = world.sampleTerrain(_dir.x, _dir.y, _dir.z);
-        // lunar gravity's component tangent to the slope: accelerate downhill,
-        // fight uphill — a real walker on regolith, not a rail
+        // lunar gravity's component tangent to the slope, damped — you feel
+        // uphill cost and downhill pull without uncontrollable sliding
         const dnc = _dir.x * q.nx + _dir.y * q.ny + _dir.z * q.nz;
-        state.vel.x += GRAVITY * (_dir.x - q.nx * dnc) * dtSub;
-        state.vel.y += GRAVITY * (_dir.y - q.ny * dnc) * dtSub;
-        state.vel.z += GRAVITY * (_dir.z - q.nz * dnc) * dtSub;
+        const gk = GRAVITY * 0.35 * dtSub;
+        state.vel.x += gk * (_dir.x - q.nx * dnc);
+        state.vel.y += gk * (_dir.y - q.ny * dnc);
+        state.vel.z += gk * (_dir.z - q.nz * dnc);
         // feet = eye pos - EYE_HEIGHT along body up; exact radius
         _feet.copy(state.pos).addScaledVector(bodyUp, -EYE_HEIGHT);
         const feetR = _feet.length();
@@ -377,7 +381,7 @@ export function createPlayer(scene, world, spawnDir, character = null) {
         }
       }
       if (low < Infinity) {
-        plantCur += (THREE.MathUtils.clamp(-low, -0.12, 0.12) - plantCur) * Math.min(1, 10 * dt);
+        plantCur += (THREE.MathUtils.clamp(-low, -0.12 * CHAR_SCALE, 0.12 * CHAR_SCALE) - plantCur) * Math.min(1, 10 * dt);
         model.position.y = modelBaseY.y + plantCur;
       }
     }
