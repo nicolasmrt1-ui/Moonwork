@@ -329,9 +329,11 @@ function buildSky(scene) {
   stars.frustumCulled = false;
   sky.add(stars);
 
-  // Earth — NASA Artemis II photograph as a camera-facing sprite
+  // Earth — NASA Artemis II photograph as a camera-facing sprite.
+  // IRL orientation: the moon's near side (lon 0) faces +X, and Earth
+  // always hangs over the lunar equator — so Earth sits on the +X axis.
   const earthGroup = new THREE.Group();
-  earthGroup.position.set(0, 1400, -2400);
+  earthGroup.position.set(2800, 0, 0);
   const earth = makeEarthSprite();
   earthGroup.add(earth);
 
@@ -357,7 +359,7 @@ function buildLights(scene, playerPos) {
   const hemi = new THREE.HemisphereLight(0x8899bb, 0x221133, 0.3);
   // earthshine: faint blue fill from the Earth direction
   const earthshine = new THREE.DirectionalLight(0x5577ff, 0.18);
-  earthshine.position.set(0, 1400, -2400);
+  earthshine.position.set(2800, 0, 0);
   scene.add(ambient, hemi, earthshine);
   return { sun, ambient, hemi, earthshine };
 }
@@ -403,8 +405,8 @@ export function createWorld(scene) {
     lights,
 
     update(dt, t, playerPos) {
-      // fixed high sun — no day/night cycle
-      const sunDir = new THREE.Vector3(0.35, 0.85, 0.3).normalize();
+      // sun near the Earth direction -> near-full phase, like Earth-view
+      const sunDir = new THREE.Vector3(1, 0.35, 0.2).normalize();
       const { sun, ambient, hemi } = lights;
       sun.position.copy(playerPos).addScaledVector(sunDir, 300);
       sun.target.position.copy(playerPos);
