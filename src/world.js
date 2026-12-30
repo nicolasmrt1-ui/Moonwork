@@ -135,7 +135,9 @@ function makeEarthSprite() {
   const earth = new THREE.Sprite(new THREE.SpriteMaterial({
     alphaTest: 0.5, fog: false, depthWrite: true,
   }));
-  earth.scale.set(1450, 1450, 1);
+  // real angular size: Earth is ~1.9 deg across from the moon; at our
+  // 2800u distance the disk needs ~105u of sprite (disk = 88% of texture)
+  earth.scale.set(105, 105, 1);
   earth.center.set(0.5, 0.5);
   earth.frustumCulled = false;
 
@@ -144,7 +146,7 @@ function makeEarthSprite() {
     color: 0x9fd0ff, transparent: true, opacity: 0.55,
     blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
   }));
-  glow.scale.set(1500, 1500, 1);
+  glow.scale.set(118, 118, 1);
   glow.center.set(0.5, 0.5);
   glow.renderOrder = -1;
   glow.frustumCulled = false;
