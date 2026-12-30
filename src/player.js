@@ -9,14 +9,73 @@ const SPRINT_MULT = 1.8;
 const EYE_HEIGHT = 1.55;
 const BOUND_RADIUS = 1050;
 
-// fuzzy clip-name patterns — works across KayKit & Quaternius naming
+// clip names in the Universal Animation Library are exact ('Idle_Loop',
+// 'Sprint_Loop', 'Jump_Loop', 'Death01') — prefer exact match, substring fallback
 const ANIM_PATTERNS = {
-  idle:  ['idle'],
-  walk:  ['walk'],
-  run:   ['run'],
-  air:   ['falling_idle', 'jump', 'fly', 'air', 'fall'],
-  death: ['death', 'die'],
+  idle:  ['idle_loop', 'idle'],
+  walk:  ['walk_loop', 'walk'],
+  run:   ['sprint_loop', 'jog_fwd_loop', 'run'],
+  air:   ['jump_loop', 'fall', 'fly', 'air'],
+  death: ['death01', 'death', 'die'],
 };
+
+function resolveClip(char, key) {
+  const clips = char.animations || [];
+  for (const p of ANIM_PATTERNS[key]) {
+    const exact = clips.find((c) => c.name.toLowerCase() === p);
+    if (exact) return exact.name;
+  }
+  for (const p of ANIM_PATTERNS[key]) {
+    const sub = clips.find((c) => c.name.toLowerCase().includes(p));
+    if (sub) return sub.name;
+  }
+  return null;
+}
+
+// clone + normalize a skin's body, attach hairstyle meshes to the Head bone
+export function buildCharacterModel(char) {
+  const model = skeletonClone(char.scene);
+  // normalize: ~1.7m tall, feet at y=0, centered
+  model.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(model);
+  const h = box.max.y - box.min.y || 1;
+  const s = 1.7 / h;
+  model.scale.setScalar(s);
+  model.position.sub(new THREE.Vector3(
+    (box.min.x + box.max.x) / 2 * s,
+    box.min.y * s,
+    (box.min.z + box.max.z) / 2 * s
+  ));
+  model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+
+  // hairstyles: rigid meshes in model space — pin them to the Head bone so they
+  // follow head animation; bone.attach preserves their authored world position
+  if (char.hairs?.length) {
+    let headBone = null;
+    model.traverse((o) => { if (!headBone && o.isBone && /head/i.test(o.name)) headBone = o; });
+    for (const hairScene of char.hairs) {
+      const hair = skeletonClone(hairScene);
+      hair.traverse((o) => {
+        if (!o.isMesh) return;
+        o.castShadow = true;
+        o.frustumCulled = false;
+        if (char.hairTint !== undefined && o.material) {
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          const tinted = mats.map((m) => {
+            const c = m.clone();
+            if (c.color) c.color.multiply(new THREE.Color(char.hairTint));
+            return c;
+          });
+          o.material = Array.isArray(o.material) ? tinted : tinted[0];
+        }
+      });
+      model.add(hair);
+      model.updateMatrixWorld(true);
+      if (headBone) headBone.attach(hair);
+    }
+  }
+  return model;
+}
 
 export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character = null) {
   const group = new THREE.Group();
@@ -28,26 +87,14 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
   let currentAnim = null;
 
   function setCharacter(char) {
-    if (model) { group.remove(model); model.traverse((o) => { o.geometry?.dispose?.(); }); }
+    // NB: clones share geometry/materials with the source GLBs — never dispose
+    if (model) group.remove(model);
     model = null; mixer = null; actions = {};
     for (const k of Object.keys(resolved)) delete resolved[k];
     currentAnim = null;
     if (!char || !char.scene) return;
 
-    model = skeletonClone(char.scene);
-    // normalize: ~1.7m tall, feet at y=0, centered
-    model.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(model);
-    const h = box.max.y - box.min.y || 1;
-    const s = 1.7 / h;
-    model.scale.setScalar(s);
-    model.position.sub(new THREE.Vector3(
-      (box.min.x + box.max.x) / 2 * s,
-      box.min.y * s,
-      (box.min.z + box.max.z) / 2 * s
-    ));
-    model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
-
+    model = buildCharacterModel(char);
     group.add(model);
 
     mixer = new THREE.AnimationMixer(model);
@@ -55,11 +102,9 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
       actions[clip.name] = mixer.clipAction(clip);
     }
     // resolve state names to whatever clips this rig actually has
-    for (const [key, pats] of Object.entries(ANIM_PATTERNS)) {
-      for (const p of pats) {
-        const clip = (char.animations || []).find((c) => c.name.toLowerCase().includes(p));
-        if (clip) { resolved[key] = clip.name; break; }
-      }
+    for (const key of Object.keys(ANIM_PATTERNS)) {
+      const name = resolveClip(char, key);
+      if (name) resolved[key] = name;
     }
     for (const name of Object.values(resolved)) {
       const a = actions[name];

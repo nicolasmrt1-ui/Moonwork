@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import './style.css';
 import { loadAssets } from './assets.js';
 import { createWorld } from './world.js';
-import { createPlayer } from './player.js';
+import { createPlayer, buildCharacterModel } from './player.js';
 
 function fatal(msg) {
   console.error('[Moonwork]', msg);
@@ -85,6 +85,41 @@ function selectSign(g) {
 }
 signEls.forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); selectSign(Number(el.dataset.g)); }));
 skinEls.forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); selectSkin(Number(el.dataset.i)); }));
+
+// ---------- picker portraits — render each skin offscreen ----------
+function renderPortraits() {
+  const pScene = new THREE.Scene();
+  pScene.background = new THREE.Color(0x0b0f1a);
+  pScene.add(new THREE.HemisphereLight(0xcfe0ff, 0x14141c, 1.4));
+  const key = new THREE.DirectionalLight(0xffffff, 2.4); key.position.set(2, 3, 3); pScene.add(key);
+  const rim = new THREE.DirectionalLight(0x66aaff, 1.2); rim.position.set(-2, 2, -2); pScene.add(rim);
+  const pc = new THREE.PerspectiveCamera(32, 1, 0.1, 20);
+  pc.position.set(0, 1.25, 2.5);
+  pc.lookAt(0, 0.85, 0);
+
+  const prevSize = renderer.getSize(new THREE.Vector2());
+  renderer.setSize(256, 256, false);
+  for (let i = 0; i < assets.characters.length && i < skinEls.length; i++) {
+    const skin = assets.characters[i];
+    const m = buildCharacterModel(skin);
+    // pose in idle so portraits don't show the bind pose
+    const clips = skin.animations || [];
+    const idle = clips.find((c) => c.name === 'Idle_Loop') || clips[0];
+    if (idle) {
+      const mx = new THREE.AnimationMixer(m);
+      mx.clipAction(idle).play();
+      mx.update(0.6);
+    }
+    pScene.add(m);
+    renderer.render(pScene, pc);
+    const url = renderer.domElement.toDataURL('image/png');
+    const img = skinEls[i].querySelector('img');
+    if (img) img.src = url;
+    pScene.remove(m);
+  }
+  renderer.setSize(prevSize.x, prevSize.y, false);
+}
+renderPortraits();
 
 // ---------- KAEL "RIFT" VOSS — phase blink / optical camo / neural hack ----------
 const ABIL = {
