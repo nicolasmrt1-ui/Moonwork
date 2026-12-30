@@ -200,7 +200,8 @@ function makeEarthSprite() {
     const scale = rPhoto / diskR;
     const half = S / 2;
 
-    const NIGHT = [14, 28, 56]; // opaque dark navy night side — hides stars
+    const NIGHT = [14, 28, 56]; // night side at the baseline
+    const NIGHT_FAR = [4, 8, 18]; // darkest at the far limb
     const samplePhoto = (fx, fy) => {
       const x0 = Math.floor(fx), y0 = Math.floor(fy);
       if (x0 < 0 || y0 < 0 || x0 >= W - 1 || y0 >= H - 1) return null;
@@ -235,7 +236,13 @@ function makeEarthSprite() {
           od_[oi + 1] = NIGHT[1] + (col[1] - NIGHT[1]) * t;
           od_[oi + 2] = NIGHT[2] + (col[2] - NIGHT[2]) * t;
         } else {
-          od_[oi] = NIGHT[0]; od_[oi + 1] = NIGHT[1]; od_[oi + 2] = NIGHT[2];
+          // night side: darken with distance below the baseline
+          const dist = (fx - b0[0]) * nx + (fy - b0[1]) * ny;
+          let s = -dist / rPhoto; s = s < 0 ? 0 : s > 1 ? 1 : s;
+          s = s * s * (3 - 2 * s);
+          od_[oi] = NIGHT[0] + (NIGHT_FAR[0] - NIGHT[0]) * s;
+          od_[oi + 1] = NIGHT[1] + (NIGHT_FAR[1] - NIGHT[1]) * s;
+          od_[oi + 2] = NIGHT[2] + (NIGHT_FAR[2] - NIGHT[2]) * s;
         }
       }
     }
