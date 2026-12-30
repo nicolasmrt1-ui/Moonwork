@@ -36,7 +36,7 @@ const MOON_NORMAL = equirectTex('/assets/terrain/moon_normal.png', false);
 // Real Sun-Earth-Moon relations, time-compressed. The world frame is the
 // moon-centered frame that co-rotates with the orbit: +X always points at
 // Earth (tidal lock), +Y is the lunar polar axis, +Z completes the frame.
-const DAY_LEN = 10;                    // real seconds per Earth day
+const DAY_LEN = 7200 / 29.53;         // lunar day (synodic month) = 2 real hours
 const SID_MONTH = 27.32;               // sidereal month, days
 const YEAR = 365.25;                   // Earth year, days
 const ORBIT_INC = 5.14 * Math.PI / 180; // moon orbit inclination to ecliptic
