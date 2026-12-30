@@ -89,11 +89,12 @@ function heightRaw(x, z) {
 export const heightAt = heightRaw;
 
 // ---------- NASA photo Earth (Artemis II, art002e023506) ----------
-// real spacecraft photo as a camera-facing sprite; space is keyed out at full
-// resolution so edges stay smooth and the photo's own frame cuts remain straight
+// real spacecraft photo as a camera-facing sprite. The photo shows roughly a
+// half-disk of Earth; we fit a circle to its curved limb, keep the photo
+// above the marked base line, and fill the rest of the disk with near-black
+// (opaque night side — hides the stars behind it).
 const EARTH_PHOTO = '/assets/sky/earth_art002e023506.jpg';
-const EARTH_DISK_U = 0.48, EARTH_DISK_V = 0.60; // disk centroid in texture space
-// smooth base cut (image px): everything below this line is removed
+// smooth base cut (image px): photo content below this line is discarded
 const EARTH_BASE = [[437, 1079], [1555, 409]];
 
 function makeEarthSprite() {
@@ -102,18 +103,17 @@ function makeEarthSprite() {
   const earth = new THREE.Sprite(new THREE.SpriteMaterial({
     alphaTest: 0.5, fog: false, depthWrite: true,
   }));
-  earth.scale.set(1480, 990, 1);
-  earth.center.set(EARTH_DISK_U, EARTH_DISK_V);
+  earth.scale.set(1150, 1150, 1);
+  earth.center.set(0.5, 0.5);
   earth.frustumCulled = false;
 
-  // atmosphere glow: blurred copy of the Earth's own silhouette, so the halo
-  // hugs whatever phase/shape the photo actually shows (crescent, gibbous…)
+  // atmosphere glow: blurred copy of the Earth's own silhouette
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({
     color: 0x9fd0ff, transparent: true, opacity: 0.55,
     blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
   }));
-  glow.scale.set(1720, 1150, 1);
-  glow.center.copy(earth.center);
+  glow.scale.set(1450, 1450, 1);
+  glow.center.set(0.5, 0.5);
   glow.renderOrder = -1;
   glow.frustumCulled = false;
 
@@ -149,30 +149,104 @@ function makeEarthSprite() {
       if (y > 0) seed(i - W);
       if (y < H - 1) seed(i + W);
     }
-    // smooth base: straight cut along EARTH_BASE, extended horizontally past
-    // the endpoints — removes everything below the line
+    // photo mask = non-space pixels above the base cut line
     const [b0, b1] = EARTH_BASE;
     const baseSlope = (b1[1] - b0[1]) / (b1[0] - b0[0]);
-    const baseAt = (x) => b0[1] + (x - b0[0]) * baseSlope; // infinite straight cut
+    const baseAt = (x) => b0[1] + (x - b0[0]) * baseSlope;
+    const photo = new Uint8Array(W * H);
     for (let y = 0; y < H; y++) {
       const row = y * W;
       for (let x = 0; x < W; x++) {
-        if (space[row + x] || y > baseAt(x)) d.data[(row + x) * 4 + 3] = 0;
+        if (!space[row + x] && y <= baseAt(x)) photo[row + x] = 1;
       }
     }
-    ctx.putImageData(d, 0, 0);
-    const tex = new THREE.CanvasTexture(cv);
+
+    // ---- fit a circle to the dome's curved limb (photo px adjacent to space)
+    const limb = [];
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        const i = y * W + x;
+        if (photo[i] && (space[i - 1] || space[i + 1] || space[i - W] || space[i + W])) {
+          limb.push(x, y);
+        }
+      }
+    }
+    let n = limb.length / 2, sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0, sxz = 0, syz = 0, sz = 0;
+    for (let i = 0; i < limb.length; i += 2) {
+      const px = limb[i], py = limb[i + 1], z = px * px + py * py;
+      sx += px; sy += py; sxx += px * px; sxy += px * py; syy += py * py;
+      sxz += px * z; syz += py * z; sz += z;
+    }
+    const Am = [[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, n]], Bv = [sxz, syz, sz];
+    for (let c = 0; c < 3; c++) {
+      let p = c;
+      for (let r = c + 1; r < 3; r++) if (Math.abs(Am[r][c]) > Math.abs(Am[p][c])) p = r;
+      [Am[c], Am[p]] = [Am[p], Am[c]]; [Bv[c], Bv[p]] = [Bv[p], Bv[c]];
+      for (let r = 0; r < 3; r++) {
+        if (r === c) continue;
+        const f = Am[r][c] / Am[c][c];
+        for (let k = c; k < 3; k++) Am[r][k] -= f * Am[c][k];
+        Bv[r] -= f * Bv[c];
+      }
+    }
+    const sol = Bv.map((b, i) => b / Am[i][i]);
+    const cx = sol[0] / 2, cy = sol[1] / 2;
+    const rPhoto = Math.sqrt(Math.max(1, sol[2] + cx * cx + cy * cy));
+
+    // ---- build the disk: photo where it exists, near-black night side elsewhere
+    const S = Math.ceil((rPhoto * 2) / 0.88);
+    const out = document.createElement('canvas');
+    out.width = S; out.height = S;
+    const octx = out.getContext('2d');
+    const od = octx.createImageData(S, S);
+    const od_ = od.data;
+    const diskR = S * 0.44;
+    const scale = rPhoto / diskR;
+    const half = S / 2;
+
+    const NIGHT = [5, 11, 26]; // opaque near-black — hides stars behind
+    const samplePhoto = (fx, fy) => {
+      const x0 = Math.floor(fx), y0 = Math.floor(fy);
+      if (x0 < 0 || y0 < 0 || x0 >= W - 1 || y0 >= H - 1) return null;
+      if (!photo[y0 * W + x0]) return null;
+      const tx = fx - x0, ty = fy - y0;
+      const i00 = (y0 * W + x0) * 4;
+      const o = [0, 0, 0];
+      for (let ch = 0; ch < 3; ch++) {
+        const a = d.data[i00 + ch] * (1 - tx) + d.data[i00 + 4 + ch] * tx;
+        const b = d.data[i00 + W * 4 + ch] * (1 - tx) + d.data[i00 + W * 4 + 4 + ch] * tx;
+        o[ch] = a * (1 - ty) + b * ty;
+      }
+      return o;
+    };
+
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        const dx = x + 0.5 - half, dy = y + 0.5 - half;
+        const rho = Math.sqrt(dx * dx + dy * dy);
+        const oi = (y * S + x) * 4;
+        const edge = diskR - rho;
+        if (edge <= 0) { od_[oi + 3] = 0; continue; }
+        od_[oi + 3] = Math.min(1, edge / 2) * 255;
+        const col = samplePhoto(cx + dx * scale, cy + dy * scale);
+        if (col) { od_[oi] = col[0]; od_[oi + 1] = col[1]; od_[oi + 2] = col[2]; }
+        else { od_[oi] = NIGHT[0]; od_[oi + 1] = NIGHT[1]; od_[oi + 2] = NIGHT[2]; }
+      }
+    }
+    octx.putImageData(od, 0, 0);
+
+    const tex = new THREE.CanvasTexture(out);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
     earth.material.map = tex;
     earth.material.needsUpdate = true;
 
-    // glow texture: alpha silhouette, blurred, tinted blue
+    // glow texture: blurred disk silhouette, tinted blue
     const gv = document.createElement('canvas');
-    gv.width = W; gv.height = H;
+    gv.width = S; gv.height = S;
     const g = gv.getContext('2d');
     g.filter = 'blur(42px)';
-    g.drawImage(cv, 0, 0);
+    g.drawImage(out, 0, 0);
     g.filter = 'none';
     g.globalCompositeOperation = 'source-in';
     g.fillStyle = '#9fd0ff';
