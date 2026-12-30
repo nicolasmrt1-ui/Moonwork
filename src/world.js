@@ -88,12 +88,11 @@ function heightRaw(x, z) {
 
 export const heightAt = heightRaw;
 
-// ---------- NASA photo Earth (Artemis II, art002e042281) ----------
-// real spacecraft photo as a camera-facing sprite. The photo's Earth disk is
-// larger than the frame, so we fit a circle to the visible limb and complete
-// the missing wedge by rotating Earth pixels 180° around the disk center —
-// yielding a full, smooth circle with a hard anti-aliased edge.
-const EARTH_PHOTO = '/assets/sky/earth_art002e042281.jpg';
+// ---------- NASA photo Earth (Artemis II, art002e023506) ----------
+// real spacecraft photo as a camera-facing sprite; space is keyed out at full
+// resolution so edges stay smooth and the photo's own frame cuts remain straight
+const EARTH_PHOTO = '/assets/sky/earth_art002e023506.jpg';
+const EARTH_DISK_U = 0.48, EARTH_DISK_V = 0.60; // disk centroid in texture space
 
 function makeEarthSprite() {
   const group = new THREE.Group();
@@ -101,8 +100,8 @@ function makeEarthSprite() {
   const earth = new THREE.Sprite(new THREE.SpriteMaterial({
     alphaTest: 0.5, fog: false, depthWrite: true,
   }));
-  earth.scale.set(1150, 1150, 1);
-  earth.center.set(0.5, 0.5);
+  earth.scale.set(1480, 990, 1);
+  earth.center.set(EARTH_DISK_U, EARTH_DISK_V);
   earth.frustumCulled = false;
 
   // atmosphere glow: blurred copy of the Earth's own silhouette, so the halo
@@ -111,8 +110,8 @@ function makeEarthSprite() {
     color: 0x9fd0ff, transparent: true, opacity: 0.55,
     blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
   }));
-  glow.scale.set(1450, 1450, 1);
-  glow.center.set(0.5, 0.5);
+  glow.scale.set(1720, 1150, 1);
+  glow.center.copy(earth.center);
   glow.renderOrder = -1;
   glow.frustumCulled = false;
 
@@ -126,13 +125,13 @@ function makeEarthSprite() {
     cv.width = W; cv.height = H;
     const ctx = cv.getContext('2d');
     ctx.drawImage(img, 0, 0);
-    const src = ctx.getImageData(0, 0, W, H);
+    const d = ctx.getImageData(0, 0, W, H);
 
-    // ---- Earth mask: dark pixels connected to the border are space; the rest
-    // (incl. Earth's night side) is planet. Largest connected region wins.
+    // space = dark pixels connected to the image border (flood fill at full
+    // resolution). Everything else — incl. Earth's night side — stays opaque.
     const dark = new Uint8Array(W * H);
     for (let i = 0; i < W * H; i++) {
-      const l = 0.3 * src.data[i * 4] + 0.5 * src.data[i * 4 + 1] + 0.2 * src.data[i * 4 + 2];
+      const l = 0.3 * d.data[i * 4] + 0.5 * d.data[i * 4 + 1] + 0.2 * d.data[i * 4 + 2];
       dark[i] = l < 22 ? 1 : 0;
     }
     const space = new Uint8Array(W * H);
@@ -148,121 +147,11 @@ function makeEarthSprite() {
       if (y > 0) seed(i - W);
       if (y < H - 1) seed(i + W);
     }
-    // keep only the largest non-space connected component (the Earth disk)
-    const seen = new Uint8Array(W * H);
-    const earthMask = new Uint8Array(W * H);
-    let best = null;
     for (let i = 0; i < W * H; i++) {
-      if (space[i] || seen[i]) continue;
-      const comp = [];
-      const q = [i]; seen[i] = 1;
-      while (q.length) {
-        const j = q.pop(); comp.push(j);
-        const x = j % W, y = (j / W) | 0;
-        for (const k of [j - 1, j + 1, j - W, j + W]) {
-          const kx = k % W, ky = (k / W) | 0;
-          if (kx >= 0 && ky >= 0 && kx < W && ky < H && !space[k] && !seen[k]) {
-            // guard against row-wrap neighbors
-            if ((k === j - 1 && x === 0) || (k === j + 1 && x === W - 1)) continue;
-            seen[k] = 1; q.push(k);
-          }
-        }
-      }
-      if (!best || comp.length > best.length) best = comp;
+      if (space[i]) d.data[i * 4 + 3] = 0;
     }
-    if (best) for (const i of best) earthMask[i] = 1;
-
-    // ---- fit a circle to the limb: earth pixels adjacent to space
-    const limb = [];
-    for (let y = 1; y < H - 1; y++) {
-      for (let x = 1; x < W - 1; x++) {
-        const i = y * W + x;
-        if (earthMask[i] && (space[i - 1] || space[i + 1] || space[i - W] || space[i + W])) {
-          limb.push(x, y);
-        }
-      }
-    }
-    // Kasa algebraic circle fit on limb points
-    let n = limb.length / 2, sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0, sxz = 0, syz = 0, sz = 0;
-    for (let i = 0; i < limb.length; i += 2) {
-      const px = limb[i], py = limb[i + 1], z = px * px + py * py;
-      sx += px; sy += py; sxx += px * px; sxy += px * py; syy += py * py;
-      sxz += px * z; syz += py * z; sz += z;
-    }
-    const Am = [[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, n]], Bv = [sxz, syz, sz];
-    for (let c = 0; c < 3; c++) {
-      let p = c;
-      for (let r = c + 1; r < 3; r++) if (Math.abs(Am[r][c]) > Math.abs(Am[p][c])) p = r;
-      [Am[c], Am[p]] = [Am[p], Am[c]]; [Bv[c], Bv[p]] = [Bv[p], Bv[c]];
-      for (let r = 0; r < 3; r++) {
-        if (r === c) continue;
-        const f = Am[r][c] / Am[c][c];
-        for (let k = c; k < 3; k++) Am[r][k] -= f * Am[c][k];
-        Bv[r] -= f * Bv[c];
-      }
-    }
-    const sol = Bv.map((b, i) => b / Am[i][i]);
-    const cx = sol[0] / 2, cy = sol[1] / 2;
-    const rPhoto = Math.sqrt(Math.max(1, sol[2] + cx * cx + cy * cy));
-
-    // average Earth color as fallback for unfillable wedge pixels
-    let ar = 0, ag = 0, ab = 0, an = 0;
-    for (let i = 0; i < W * H; i += 7) {
-      if (earthMask[i]) { ar += src.data[i * 4]; ag += src.data[i * 4 + 1]; ab += src.data[i * 4 + 2]; an++; }
-    }
-    ar = an ? ar / an : 20; ag = an ? ag / an : 50; ab = an ? ab / an : 120;
-
-    // ---- build completed-disk canvas: disk fills ~85% of a square texture
-    const S = Math.ceil((rPhoto * 2) / 0.85);
-    const out = document.createElement('canvas');
-    out.width = S; out.height = S;
-    const octx = out.getContext('2d');
-    const od = octx.createImageData(S, S);
-    const od_ = od.data;
-    const diskR = S * 0.425;           // output disk radius in px
-    const scale = rPhoto / diskR;      // output px -> photo px
-    const half = S / 2;
-
-    const sample = (fx, fy) => {
-      // bilinear sample of src ImageData at float coords; -1 if outside/space
-      const x0 = Math.floor(fx), y0 = Math.floor(fy);
-      if (x0 < 0 || y0 < 0 || x0 >= W - 1 || y0 >= H - 1) return -1;
-      const tx = fx - x0, ty = fy - y0;
-      const i00 = (y0 * W + x0) * 4, i10 = i00 + 4, i01 = i00 + W * 4, i11 = i01 + 4;
-      // require all 4 taps to be Earth, else treat as missing
-      if (!(earthMask[y0 * W + x0] && earthMask[y0 * W + x0 + 1] &&
-            earthMask[(y0 + 1) * W + x0] && earthMask[(y0 + 1) * W + x0 + 1])) return -1;
-      const o = [0, 0, 0];
-      for (let ch = 0; ch < 3; ch++) {
-        const a = src.data[i00 + ch] * (1 - tx) + src.data[i10 + ch] * tx;
-        const b = src.data[i01 + ch] * (1 - tx) + src.data[i11 + ch] * tx;
-        o[ch] = a * (1 - ty) + b * ty;
-      }
-      return o;
-    };
-
-    for (let y = 0; y < S; y++) {
-      for (let x = 0; x < S; x++) {
-        const dx = x + 0.5 - half, dy = y + 0.5 - half;
-        const rho = Math.sqrt(dx * dx + dy * dy);
-        const oi = (y * S + x) * 4;
-        // smooth ~2px anti-aliased circular edge — no jagged silhouette
-        const edge = diskR - rho;
-        if (edge <= 0) { od_[oi + 3] = 0; continue; }
-        const alpha = Math.min(1, edge / 2);
-        const fx = cx + dx * scale, fy = cy + dy * scale;
-        let col = sample(fx, fy);
-        if (col < 0) col = sample(2 * cx - fx, 2 * cy - fy); // 180° rotation fill
-        if (col < 0) col = sample(fx, 2 * cy - fy);          // vertical mirror
-        if (col < 0) col = sample(2 * cx - fx, fy);          // horizontal mirror
-        if (col < 0) { od_[oi] = ar; od_[oi + 1] = ag; od_[oi + 2] = ab; }
-        else { od_[oi] = col[0]; od_[oi + 1] = col[1]; od_[oi + 2] = col[2]; }
-        od_[oi + 3] = alpha * 255;
-      }
-    }
-    octx.putImageData(od, 0, 0);
-
-    const tex = new THREE.CanvasTexture(out);
+    ctx.putImageData(d, 0, 0);
+    const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
     earth.material.map = tex;
@@ -270,10 +159,10 @@ function makeEarthSprite() {
 
     // glow texture: alpha silhouette, blurred, tinted blue
     const gv = document.createElement('canvas');
-    gv.width = out.width; gv.height = out.height;
+    gv.width = W; gv.height = H;
     const g = gv.getContext('2d');
     g.filter = 'blur(42px)';
-    g.drawImage(out, 0, 0);
+    g.drawImage(cv, 0, 0);
     g.filter = 'none';
     g.globalCompositeOperation = 'source-in';
     g.fillStyle = '#9fd0ff';
