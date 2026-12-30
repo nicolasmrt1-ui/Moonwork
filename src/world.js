@@ -95,12 +95,27 @@ const EARTH_PHOTO = '/assets/sky/earth_art002e023506.jpg';
 const EARTH_DISK_U = 0.48, EARTH_DISK_V = 0.60; // disk centroid in texture space
 
 function makeEarthSprite() {
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+  const group = new THREE.Group();
+
+  const earth = new THREE.Sprite(new THREE.SpriteMaterial({
     alphaTest: 0.5, fog: false, depthWrite: true,
   }));
-  sprite.scale.set(1480, 990, 1);
-  sprite.center.set(EARTH_DISK_U, EARTH_DISK_V);
-  sprite.frustumCulled = false;
+  earth.scale.set(1480, 990, 1);
+  earth.center.set(EARTH_DISK_U, EARTH_DISK_V);
+  earth.frustumCulled = false;
+
+  // atmosphere glow: blurred copy of the Earth's own silhouette, so the halo
+  // hugs whatever phase/shape the photo actually shows (crescent, gibbous…)
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+    color: 0x9fd0ff, transparent: true, opacity: 0.55,
+    blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+  }));
+  glow.scale.set(1720, 1150, 1);
+  glow.center.copy(earth.center);
+  glow.renderOrder = -1;
+  glow.frustumCulled = false;
+
+  group.add(glow, earth);
 
   const img = new Image();
   img.src = EARTH_PHOTO;
@@ -118,13 +133,28 @@ function makeEarthSprite() {
     const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
-    sprite.material.map = tex;
-    sprite.material.needsUpdate = true;
+    earth.material.map = tex;
+    earth.material.needsUpdate = true;
+
+    // glow texture: alpha silhouette, blurred, tinted blue
+    const gv = document.createElement('canvas');
+    gv.width = cv.width; gv.height = cv.height;
+    const g = gv.getContext('2d');
+    g.filter = 'blur(42px)';
+    g.drawImage(cv, 0, 0);
+    g.filter = 'none';
+    g.globalCompositeOperation = 'source-in';
+    g.fillStyle = '#9fd0ff';
+    g.fillRect(0, 0, gv.width, gv.height);
+    const gtex = new THREE.CanvasTexture(gv);
+    gtex.colorSpace = THREE.SRGBColorSpace;
+    glow.material.map = gtex;
+    glow.material.needsUpdate = true;
   };
-  return sprite;
+  return group;
 }
 
-// ---------- sky: stars, Earth, atmosphere ----------
+// ---------- sky: stars, Earth ----------
 function buildSky(scene) {
   const sky = new THREE.Group();
   sky.name = 'sky';
@@ -160,23 +190,6 @@ function buildSky(scene) {
   earthGroup.position.set(0, 780, -2400);
   const earth = makeEarthSprite();
   earthGroup.add(earth);
-
-  // atmosphere rim
-  const atmo = new THREE.Mesh(
-    new THREE.SphereGeometry(514, 32, 24),
-    new THREE.ShaderMaterial({
-      transparent: true, side: THREE.BackSide, depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      vertexShader: `
-        varying vec3 vN; varying vec3 vP;
-        void main(){ vN = normalize(normalMatrix * normal); vP = (modelViewMatrix * vec4(position,1.)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
-      fragmentShader: `
-        varying vec3 vN; varying vec3 vP;
-        void main(){ float f = pow(1.0 - abs(dot(normalize(vN), normalize(-vP))), 2.5); gl_FragColor = vec4(0.35, 0.65, 1.0, 1.0) * f * 1.4; }`,
-    })
-  );
-  atmo.frustumCulled = false;
-  earthGroup.add(atmo);
 
   sky.add(earthGroup);
   scene.add(sky); // world-anchored, not camera-anchored — Earth parallaxes as you move
