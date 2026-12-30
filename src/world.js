@@ -103,7 +103,7 @@ function makeEarthSprite() {
   const earth = new THREE.Sprite(new THREE.SpriteMaterial({
     alphaTest: 0.5, fog: false, depthWrite: true,
   }));
-  earth.scale.set(1150, 1150, 1);
+  earth.scale.set(1450, 1450, 1);
   earth.center.set(0.5, 0.5);
   earth.frustumCulled = false;
 
@@ -112,7 +112,7 @@ function makeEarthSprite() {
     color: 0x9fd0ff, transparent: true, opacity: 0.55,
     blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
   }));
-  glow.scale.set(1450, 1450, 1);
+  glow.scale.set(1800, 1800, 1);
   glow.center.set(0.5, 0.5);
   glow.renderOrder = -1;
   glow.frustumCulled = false;
@@ -161,7 +161,8 @@ function makeEarthSprite() {
       }
     }
 
-    // ---- fit a circle to the dome's curved limb (photo px adjacent to space)
+    // ---- circle = base line as diameter: center at the base segment's
+    // midpoint, radius = mean distance to the dome's curved limb
     const limb = [];
     for (let y = 1; y < H - 1; y++) {
       for (let x = 1; x < W - 1; x++) {
@@ -171,27 +172,12 @@ function makeEarthSprite() {
         }
       }
     }
-    let n = limb.length / 2, sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0, sxz = 0, syz = 0, sz = 0;
+    const cx = (b0[0] + b1[0]) / 2, cy = (b0[1] + b1[1]) / 2;
+    let rSum = 0;
     for (let i = 0; i < limb.length; i += 2) {
-      const px = limb[i], py = limb[i + 1], z = px * px + py * py;
-      sx += px; sy += py; sxx += px * px; sxy += px * py; syy += py * py;
-      sxz += px * z; syz += py * z; sz += z;
+      rSum += Math.hypot(limb[i] - cx, limb[i + 1] - cy);
     }
-    const Am = [[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, n]], Bv = [sxz, syz, sz];
-    for (let c = 0; c < 3; c++) {
-      let p = c;
-      for (let r = c + 1; r < 3; r++) if (Math.abs(Am[r][c]) > Math.abs(Am[p][c])) p = r;
-      [Am[c], Am[p]] = [Am[p], Am[c]]; [Bv[c], Bv[p]] = [Bv[p], Bv[c]];
-      for (let r = 0; r < 3; r++) {
-        if (r === c) continue;
-        const f = Am[r][c] / Am[c][c];
-        for (let k = c; k < 3; k++) Am[r][k] -= f * Am[c][k];
-        Bv[r] -= f * Bv[c];
-      }
-    }
-    const sol = Bv.map((b, i) => b / Am[i][i]);
-    const cx = sol[0] / 2, cy = sol[1] / 2;
-    const rPhoto = Math.sqrt(Math.max(1, sol[2] + cx * cx + cy * cy));
+    const rPhoto = rSum / (limb.length / 2);
 
     // ---- build the disk: photo where it exists, near-black night side elsewhere
     const S = Math.ceil((rPhoto * 2) / 0.88);
