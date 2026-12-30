@@ -391,8 +391,8 @@ export function createWorld(scene) {
     heightAtDir,
     surfaceRadius,
     colliders: [],
-    // spawn on the upper hemisphere, tilted toward Earth's azimuth (-Z)
-    spawnDir: new THREE.Vector3(0, 0.9, -0.44).normalize(),
+    // spawn on the north pole — Earth hangs ~19° up over the -Z horizon
+    spawnDir: new THREE.Vector3(0, 1, 0),
     earth: sky.earth,
     lights,
 
