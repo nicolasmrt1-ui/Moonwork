@@ -154,10 +154,11 @@ function makeEarthSprite() {
     const baseSlope = (b1[1] - b0[1]) / (b1[0] - b0[0]);
     const baseAt = (x) => b0[1] + (x - b0[0]) * baseSlope;
     const photo = new Uint8Array(W * H);
+    let pSx = 0, pSy = 0, pN = 0;
     for (let y = 0; y < H; y++) {
       const row = y * W;
       for (let x = 0; x < W; x++) {
-        if (!space[row + x] && y <= baseAt(x)) photo[row + x] = 1;
+        if (!space[row + x] && y <= baseAt(x)) { photo[row + x] = 1; pSx += x; pSy += y; pN++; }
       }
     }
 
@@ -178,6 +179,15 @@ function makeEarthSprite() {
       rSum += Math.hypot(limb[i] - cx, limb[i + 1] - cy);
     }
     const rPhoto = rSum / (limb.length / 2);
+
+    // unit normal of the base line, oriented toward the photo side, plus a
+    // fade band (photo px) over which Earth blends into the night side
+    const bdx = b1[0] - b0[0], bdy = b1[1] - b0[1];
+    const blen = Math.hypot(bdx, bdy);
+    let nx = -bdy / blen, ny = bdx / blen;
+    const cenX = pSx / pN, cenY = pSy / pN;
+    if ((cenX - b0[0]) * nx + (cenY - b0[1]) * ny < 0) { nx = -nx; ny = -ny; }
+    const FADE = 110; // photo px wide terminator fade
 
     // ---- build the disk: photo where it exists, near-black night side elsewhere
     const S = Math.ceil((rPhoto * 2) / 0.88);
@@ -214,9 +224,19 @@ function makeEarthSprite() {
         const edge = diskR - rho;
         if (edge <= 0) { od_[oi + 3] = 0; continue; }
         od_[oi + 3] = Math.min(1, edge / 2) * 255;
-        const col = samplePhoto(cx + dx * scale, cy + dy * scale);
-        if (col) { od_[oi] = col[0]; od_[oi + 1] = col[1]; od_[oi + 2] = col[2]; }
-        else { od_[oi] = NIGHT[0]; od_[oi + 1] = NIGHT[1]; od_[oi + 2] = NIGHT[2]; }
+        const fx = cx + dx * scale, fy = cy + dy * scale;
+        const col = samplePhoto(fx, fy);
+        if (col) {
+          // fade photo -> night across the baseline (smoothstep over FADE)
+          const dist = (fx - b0[0]) * nx + (fy - b0[1]) * ny;
+          let t = dist / FADE; t = t < 0 ? 0 : t > 1 ? 1 : t;
+          t = t * t * (3 - 2 * t);
+          od_[oi] = NIGHT[0] + (col[0] - NIGHT[0]) * t;
+          od_[oi + 1] = NIGHT[1] + (col[1] - NIGHT[1]) * t;
+          od_[oi + 2] = NIGHT[2] + (col[2] - NIGHT[2]) * t;
+        } else {
+          od_[oi] = NIGHT[0]; od_[oi + 1] = NIGHT[1]; od_[oi + 2] = NIGHT[2];
+        }
       }
     }
     octx.putImageData(od, 0, 0);
