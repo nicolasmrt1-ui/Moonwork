@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 
+const TAU = Math.PI * 2;
+
 // ---------- real moon terrain: NASA CGI Moon Kit (LRO LOLA + LROC WAC) ----------
 // equirectangular maps, north up, centered on 0° longitude:
 //   moon_height.bin — uint16 DEM at 4px/degree, elevation = v*0.5 - 10000 m
@@ -30,10 +32,22 @@ function equirectTex(url, srgb) {
 const MOON_COLOR = equirectTex('/assets/terrain/moon_color.png', true);
 const MOON_NORMAL = equirectTex('/assets/terrain/moon_normal.png', false);
 
-// Sun direction: ~1.6 deg off the Earth axis -> Sun-Earth-Moon nearly
-// collinear, so Earth's shadow falls across the moon (partial eclipse).
-// A directional light is already "at scale" (parallel rays).
-export const SUN_DIR = new THREE.Vector3(1, 0.02, 0.02).normalize();
+// ---------- orbital simulation ----------
+// Real Sun-Earth-Moon relations, time-compressed. The world frame is the
+// moon-centered frame that co-rotates with the orbit: +X always points at
+// Earth (tidal lock), +Y is the lunar polar axis, +Z completes the frame.
+const DAY_LEN = 10;                    // real seconds per Earth day
+const SID_MONTH = 27.32;               // sidereal month, days
+const YEAR = 365.25;                   // Earth year, days
+const ORBIT_INC = 5.14 * Math.PI / 180; // moon orbit inclination to ecliptic
+const NODE_PERIOD = 18.6 * YEAR;       // nodal regression period, days
+const EM_RATIO = 0.00257;              // Earth-Moon / Earth-Sun distance
+const ECLIPSE_LO = Math.cos(2.4 * Math.PI / 180);  // shadow fades out beyond ~2.4 deg
+const ECLIPSE_HI = Math.cos(0.7 * Math.PI / 180);  // full effect inside ~0.7 deg
+
+// Sun direction in the moon frame — mutated each frame by the ephemeris.
+// Starts aligned with Earth (+X): t=0 is a total-eclipse full moon.
+export const SUN_DIR = new THREE.Vector3(1, 0, 0);
 const SUN_DIST = 7800; // within camera far plane; sprite sized for ~0.53 deg
 
 // ---------- seeded RNG (stars) ----------
@@ -380,7 +394,7 @@ function buildSky(scene) {
   sky.add(sunGroup);
 
   scene.add(sky); // world-anchored, not camera-anchored — Earth parallaxes as you move
-  return { sky, earth, stars, sun: sunGroup };
+  return { sky, earth, earthGroup, stars, sun: sunGroup };
 }
 
 // ---------- lights ----------
@@ -423,18 +437,21 @@ function buildTerrain() {
     normalScale: new THREE.Vector2(1.4, 1.4),
     roughness: 1.0, metalness: 0.0,
   });
-  // Earth's shadow: penumbral dimming centered on the sub-Earth point (+X).
-  // With the sun ~1.6 deg off-axis the moon sits in the penumbra — direct
-  // sunlight fades toward the Earth-facing hemisphere, earthshine remains.
+  // Earth's shadow: penumbral dimming centered on the sub-Earth point (+X),
+  // gated by uEclipse — the ephemeris drives it so shadow only appears
+  // during real eclipse geometry (sun near the Earth-Moon line).
+  const eclU = { value: 0 };
+  mat.userData.eclU = eclU;
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uEclipse = eclU;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vMoonDir;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMoonDir = normalize(position);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vMoonDir;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMoonDir;\nuniform float uEclipse;')
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         float _ecl = smoothstep(${Math.cos(THREE.MathUtils.degToRad(75))}, ${Math.cos(THREE.MathUtils.degToRad(35))}, dot(normalize(vMoonDir), vec3(1.0, 0.0, 0.0)));
-        reflectedLight.directDiffuse *= (1.0 - _ecl * 0.45);`);
+        reflectedLight.directDiffuse *= (1.0 - _ecl * 0.45 * uEclipse);`);
   };
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
@@ -460,7 +477,80 @@ export function createWorld(scene) {
     lights,
 
     update(dt, t, playerPos) {
-      // eclipse geometry: sun ~1.6 deg off the Earth axis
+      // ---------- ephemeris: real Sun-Earth-Moon geometry ----------
+      // df = Earth days since epoch. The world frame co-rotates with the
+      // moon's orbit: +X always points at Earth (tidal lock). t=0 is a
+      // full moon with the sun near the Earth-Moon line (eclipse geometry).
+      const df = t / DAY_LEN;
+      const O = TAU * df / YEAR;        // Earth's heliocentric angle
+      const u = TAU * df / SID_MONTH;   // moon's orbital angle (sidereal)
+      const psi = -TAU * df / NODE_PERIOD; // ascending-node regression
+
+      // Orbit plane: contains the precessing node axis n (in the ecliptic
+      // XZ plane), tilted ORBIT_INC to the ecliptic pole +Y.
+      const nx = Math.cos(psi), nz = -Math.sin(psi);
+      const px = Math.sin(psi) * Math.sin(ORBIT_INC);
+      const py = Math.cos(ORBIT_INC);
+      const pz = Math.cos(psi) * Math.sin(ORBIT_INC);
+      // second in-plane axis b = orbitPole x node
+      const bx = py * nz;
+      const by = pz * nx - px * nz;
+      const bz = -py * nx;
+
+      // moon's offset from Earth, in the orbit plane. Prograde: the -sin(u)
+      // sense makes the moon orbit the same way Earth orbits the sun, so
+      // the phase cycle comes out at the real synodic month (~29.5 days).
+      const cu = Math.cos(u), su = Math.sin(u);
+      const ox = cu * nx - su * bx;
+      const oy = -su * by;
+      const oz = cu * nz - su * bz;
+
+      // Earth heliocentric position (ecliptic = XZ plane, RE = 1)
+      const ex = Math.cos(O), ez = Math.sin(O);
+
+      // moon position rel. sun (sun at origin); direction to sun inertial
+      const mx = ex + EM_RATIO * ox;
+      const my = EM_RATIO * oy;
+      const mz = ez + EM_RATIO * oz;
+      const ml = Math.hypot(mx, my, mz) || 1;
+      const sx = -mx / ml, sy = -my / ml, sz = -mz / ml;
+
+      // moon-centered frame: +X toward Earth = -offset dir (exact, since
+      // Earth_pos - moon_pos = -EM*offset). Frame up = ecliptic pole
+      // projected perpendicular to +X (≈ lunar polar axis, tilt ignored).
+      const xm = -ox, ym = -oy, zm = -oz;
+      let ux = -xm * ym, uy = 1 - ym * ym, uz = -zm * ym;
+      const ul = Math.hypot(ux, uy, uz) || 1;
+      ux /= ul; uy /= ul; uz /= ul;
+      // z = x cross y
+      const zx = ym * uz - zm * uy;
+      const zy = zm * ux - xm * uz;
+      const zz = xm * uy - ym * ux;
+
+      SUN_DIR.set(
+        sx * xm + sy * ym + sz * zm,
+        sx * ux + sy * uy + sz * uz,
+        sx * zx + sy * zy + sz * zz,
+      ).normalize();
+
+      // sprites follow the ephemeris
+      sky.sun.position.copy(SUN_DIR).multiplyScalar(SUN_DIST);
+      // libration: the moon's real wobble — ±7.9 deg lon, ±6.7 deg lat
+      const libLon = 7.9 * Math.PI / 180 * Math.sin(u);
+      const libLat = 6.7 * Math.PI / 180 * Math.sin(u * 0.93 + 1.1);
+      sky.earthGroup.position.set(
+        Math.cos(libLat) * Math.cos(libLon),
+        Math.sin(libLat),
+        Math.cos(libLat) * Math.sin(libLon),
+      ).multiplyScalar(2800);
+
+      // Earth's shadow on the terrain only during real eclipse geometry:
+      // sun within ~0.7-2.4 deg of the Earth direction (+X).
+      const cosA = Math.min(1, Math.max(-1, SUN_DIR.x));
+      const e = Math.min(1, Math.max(0, (cosA - ECLIPSE_LO) / (ECLIPSE_HI - ECLIPSE_LO)));
+      terrain.material.userData.eclU.value = e * e * (3 - 2 * e);
+
+      // ---------- lighting follows the sun ----------
       const sunDir = SUN_DIR;
       const { sun, ambient, hemi } = lights;
       sun.position.copy(playerPos).addScaledVector(sunDir, 300);
@@ -469,8 +559,6 @@ export function createWorld(scene) {
       ambient.intensity = 0.26;
       hemi.intensity = 0.33;
       sun.castShadow = true;
-
-      // sky is static — Earth, clouds and stars hold their positions
     },
   };
 }
