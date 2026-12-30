@@ -140,9 +140,13 @@ export function createPlayer(scene, world, spawnDir, character = null) {
   }
   setCharacter(character);
 
+  // eye position = surface point + EYE_HEIGHT along the terrain normal,
+  // so feet sit exactly on the ground even on slopes
   const spawnPos = (dir) => {
-    const h = world.heightAtDir(dir.x, dir.y, dir.z);
-    return dir.clone().multiplyScalar(R + h + EYE_HEIGHT);
+    const d = dir.clone().normalize();
+    const q = world.sampleTerrain(d.x, d.y, d.z);
+    return d.multiplyScalar(R + q.h)
+      .add(new THREE.Vector3(q.nx, q.ny, q.nz).multiplyScalar(EYE_HEIGHT));
   };
   const state = {
     pos: spawnPos(spawnDir.clone().normalize()),
@@ -152,7 +156,10 @@ export function createPlayer(scene, world, spawnDir, character = null) {
     impact: 0,   // landing impact speed, consumed by main each frame
   };
   const surfUp = new THREE.Vector3(); // terrain normal underfoot while grounded
-  surfUp.copy(state.pos).normalize();
+  {
+    const q = world.sampleTerrain(state.pos.x, state.pos.y, state.pos.z);
+    surfUp.set(q.nx, q.ny, q.nz);
+  }
   let lastJump = -1;
   const faceDir = new THREE.Vector3(0, 0, -1);
 
@@ -178,7 +185,8 @@ export function createPlayer(scene, world, spawnDir, character = null) {
     state.pos.copy(spawnPos(spawnDir.clone().normalize()));
     state.vel.set(0, 0, 0);
     state.dead = false;
-    surfUp.copy(state.pos).normalize();
+    const q = world.sampleTerrain(state.pos.x, state.pos.y, state.pos.z);
+    surfUp.set(q.nx, q.ny, q.nz);
     if (actions[resolved.idle]) playAnim(resolved.idle);
     if (currentAnim) { currentAnim.time = 0; }
   }
@@ -195,7 +203,7 @@ export function createPlayer(scene, world, spawnDir, character = null) {
     _up.copy(up);
 
     if (state.dead) {
-      _feet.copy(state.pos).addScaledVector(_up, -EYE_HEIGHT);
+      _feet.copy(state.pos).addScaledVector(surfUp, -EYE_HEIGHT);
       group.position.copy(_feet);
       group.up.copy(_up);
       return;
@@ -227,7 +235,9 @@ export function createPlayer(scene, world, spawnDir, character = null) {
         remaining -= dtSub;
         _dir.copy(state.pos).addScaledVector(state.vel, dtSub).normalize();
         const q = world.sampleTerrain(_dir.x, _dir.y, _dir.z);
-        const feetR = state.pos.length() - EYE_HEIGHT;
+        // feet = eye pos - EYE_HEIGHT along the surface normal; exact radius
+        _feet.copy(state.pos).addScaledVector(surfUp, -EYE_HEIGHT);
+        const feetR = _feet.length();
         const surfR = R + q.h;
         const rise = surfR - feetR;
         if (rise > STEP_UP || (rise > 0.02 && q.sl > MAX_SLOPE)) {
@@ -242,8 +252,9 @@ export function createPlayer(scene, world, spawnDir, character = null) {
           state.pos.addScaledVector(state.vel, dtSub);
           break;
         }
-        // accept: snap feet onto the surface (climbs or descends within limits)
-        state.pos.copy(_dir).multiplyScalar(surfR + EYE_HEIGHT);
+        // accept: feet exactly on the surface, eye EYE_HEIGHT along its normal
+        state.pos.copy(_dir).multiplyScalar(surfR)
+          .add(_slope.set(q.nx, q.ny, q.nz).multiplyScalar(EYE_HEIGHT));
         surfUp.set(q.nx, q.ny, q.nz);
       }
     } else {
@@ -254,17 +265,20 @@ export function createPlayer(scene, world, spawnDir, character = null) {
       state.vel.copy(_tan).addScaledVector(_up, rad);
       state.pos.addScaledVector(state.vel, dt);
 
-      _dir.copy(state.pos).normalize();
+      // feet = eye - EYE_HEIGHT along the (frozen) ground normal — keeps the
+      // feet rigid under the eye through jumps/falls with no re-seat pop
+      _feet.copy(state.pos).addScaledVector(surfUp, -EYE_HEIGHT);
+      _dir.copy(_feet).normalize();
       const surfR = R + world.heightAtDir(_dir.x, _dir.y, _dir.z);
-      const r = state.pos.length();
-      if (r <= surfR + EYE_HEIGHT) {
+      if (_feet.length() <= surfR) {
         const fallSpeed = -state.vel.dot(_dir);
         if (fallSpeed > 6) state.impact = Math.max(state.impact, fallSpeed);
-        state.pos.copy(_dir).multiplyScalar(surfR + EYE_HEIGHT);
+        const q = world.sampleTerrain(_dir.x, _dir.y, _dir.z);
+        state.pos.copy(_dir).multiplyScalar(surfR)
+          .add(_slope.set(q.nx, q.ny, q.nz).multiplyScalar(EYE_HEIGHT));
         const vn = state.vel.dot(_dir);
         if (vn < 0) state.vel.addScaledVector(_dir, -vn); // keep tangential momentum
         state.grounded = true;
-        const q = world.sampleTerrain(_dir.x, _dir.y, _dir.z);
         surfUp.set(q.nx, q.ny, q.nz);
       }
     }
@@ -277,8 +291,8 @@ export function createPlayer(scene, world, spawnDir, character = null) {
     if (hSpeed > 0.5) {
       _rad.copy(_tan).normalize();
       faceDir.lerp(_rad, Math.min(1, 12 * dt)).normalize();
-      _feet.copy(state.pos).addScaledVector(state.grounded ? surfUp : _up, -EYE_HEIGHT);
-      group.up.copy(state.grounded ? surfUp : _up);
+      _feet.copy(state.pos).addScaledVector(surfUp, -EYE_HEIGHT);
+      group.up.copy(surfUp);
       group.lookAt(_feet.addScaledVector(faceDir, 10));
     }
 
@@ -288,7 +302,7 @@ export function createPlayer(scene, world, spawnDir, character = null) {
     else if (hSpeed > 0.5) playAnim(resolved.walk);
     else playAnim(resolved.idle);
 
-    const effUp = state.grounded ? surfUp : _up;
+    const effUp = surfUp;
     _feet.copy(state.pos).addScaledVector(effUp, -EYE_HEIGHT);
     group.position.copy(_feet);
     group.up.copy(effUp);

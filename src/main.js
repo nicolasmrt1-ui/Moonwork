@@ -183,8 +183,9 @@ function tryBlink() {
   // teleport along the tangent, then re-seat on the surface
   p.addScaledVector(dir, 4.5);
   const d = p.clone().normalize();
-  const h = world.heightAtDir(d.x, d.y, d.z);
-  p.copy(d).multiplyScalar(world.moonRadius + h + player.EYE_HEIGHT);
+  const q = world.sampleTerrain(d.x, d.y, d.z);
+  p.copy(d).multiplyScalar(world.moonRadius + q.h)
+    .add(new THREE.Vector3(q.nx, q.ny, q.nz).multiplyScalar(player.EYE_HEIGHT));
   player.state.vel.set(0, 0, 0);
   blinkHide = 0.16;
   fovKick = 9;
