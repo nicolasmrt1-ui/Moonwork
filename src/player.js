@@ -77,12 +77,96 @@ export function buildCharacterModel(char) {
   return model;
 }
 
+// ---------- procedural space suit (toggleable, pinned to bones) ----------
+const SUIT_MATS = {
+  white:  new THREE.MeshStandardMaterial({ color: 0xe8e8ec, roughness: 0.55, metalness: 0.05 }),
+  orange: new THREE.MeshStandardMaterial({ color: 0xff7a1a, roughness: 0.5,  metalness: 0.1 }),
+  visor:  new THREE.MeshStandardMaterial({ color: 0x0b1220, roughness: 0.15, metalness: 0.85 }),
+  grey:   new THREE.MeshStandardMaterial({ color: 0x8a8f99, roughness: 0.5,  metalness: 0.35 }),
+};
+
+const _bm = new THREE.Matrix4();
+
+// bone position in model-inner units (ancestors cancel — works detached or in-scene)
+function bonePos(model, name) {
+  const bone = model.getObjectByName(name);
+  if (!bone) return null;
+  model.updateMatrixWorld(true);
+  _bm.copy(model.matrixWorld).invert().multiply(bone.matrixWorld);
+  return new THREE.Vector3().setFromMatrixPosition(_bm);
+}
+
+function suitMesh(geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.rotation.set(rx, ry, rz);
+  m.castShadow = true;
+  return m;
+}
+
+// builds all suit pieces attached to bones; returns the mesh list (start hidden)
+export function buildSuit(model) {
+  const meshes = [];
+  const add = (boneName, offset, mesh) => {
+    const bp = bonePos(model, boneName);
+    if (!bp) return;
+    mesh.position.add(bp).add(offset);
+    model.add(mesh);
+    const bone = model.getObjectByName(boneName);
+    bone.attach(mesh);
+    meshes.push(mesh);
+  };
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+
+  // helmet + visor (Head @ ~1.60)
+  add('Head', V(0, 0.10, 0.005), suitMesh(new THREE.SphereGeometry(0.155, 20, 14), SUIT_MATS.white, 0, 0, 0));
+  add('Head', V(0, 0.10, 0.095), suitMesh(new THREE.SphereGeometry(0.15, 20, 14), SUIT_MATS.visor, 0, 0, 0, 0, 0, 0));
+  meshes[meshes.length - 1].scale.set(0.95, 0.5, 0.55);
+  // neck collar
+  add('neck_01', V(0, 0.03, 0), suitMesh(new THREE.CylinderGeometry(0.085, 0.10, 0.06, 14), SUIT_MATS.grey, 0, 0, 0));
+
+  // chest unit + control box (spine_03 @ ~1.31)
+  add('spine_03', V(0, 0.03, 0.01), suitMesh(new THREE.BoxGeometry(0.36, 0.34, 0.20), SUIT_MATS.white, 0, 0, 0));
+  add('spine_03', V(0, -0.01, 0.115), suitMesh(new THREE.BoxGeometry(0.13, 0.17, 0.035), SUIT_MATS.orange, 0, 0, 0));
+  // belt (spine_01 @ ~1.07)
+  add('spine_01', V(0, 0.02, 0), suitMesh(new THREE.CylinderGeometry(0.145, 0.155, 0.07, 16), SUIT_MATS.grey, 0, 0, 0));
+
+  // backpack + tanks + nozzles (spine_02 @ ~1.18, behind = -Z)
+  add('spine_02', V(0, 0.03, -0.20), suitMesh(new THREE.BoxGeometry(0.32, 0.42, 0.18), SUIT_MATS.white, 0, 0, 0));
+  add('spine_02', V(-0.09, 0.03, -0.26), suitMesh(new THREE.CylinderGeometry(0.045, 0.045, 0.34, 10), SUIT_MATS.orange, 0, 0, 0));
+  add('spine_02', V(0.09, 0.03, -0.26), suitMesh(new THREE.CylinderGeometry(0.045, 0.045, 0.34, 10), SUIT_MATS.orange, 0, 0, 0));
+  add('spine_02', V(-0.09, -0.22, -0.20), suitMesh(new THREE.CylinderGeometry(0.028, 0.035, 0.09, 10), SUIT_MATS.grey, 0, 0, 0));
+  add('spine_02', V(0.09, -0.22, -0.20), suitMesh(new THREE.CylinderGeometry(0.028, 0.035, 0.09, 10), SUIT_MATS.grey, 0, 0, 0));
+  add('spine_02', V(0, -0.22, -0.20), suitMesh(new THREE.CylinderGeometry(0.028, 0.035, 0.09, 10), SUIT_MATS.grey, 0, 0, 0));
+
+  // pauldrons (upperarm_l/r @ ~±0.21,1.46)
+  add('upperarm_l', V(0.07, 0.09, 0), suitMesh(new THREE.SphereGeometry(0.095, 14, 10), SUIT_MATS.white, 0, 0, 0));
+  add('upperarm_r', V(-0.07, 0.09, 0), suitMesh(new THREE.SphereGeometry(0.095, 14, 10), SUIT_MATS.white, 0, 0, 0));
+
+  // gloves (hand_l/r @ ~±0.71,1.46)
+  add('hand_l', V(0.02, -0.02, 0.01), suitMesh(new THREE.BoxGeometry(0.12, 0.13, 0.14), SUIT_MATS.white, 0, 0, 0));
+  add('hand_r', V(-0.02, -0.02, 0.01), suitMesh(new THREE.BoxGeometry(0.12, 0.13, 0.14), SUIT_MATS.white, 0, 0, 0));
+
+  // boots (foot_l/r @ ~±0.11,0.09,-0.09; toes point +Z)
+  add('foot_l', V(0, -0.02, 0.07), suitMesh(new THREE.BoxGeometry(0.14, 0.13, 0.26), SUIT_MATS.white, 0, 0, 0));
+  add('foot_r', V(0, -0.02, 0.07), suitMesh(new THREE.BoxGeometry(0.14, 0.13, 0.26), SUIT_MATS.white, 0, 0, 0));
+
+  // thigh guards (thigh_l/r @ ~±0.11,0.97)
+  add('thigh_l', V(0, -0.04, 0), suitMesh(new THREE.CylinderGeometry(0.09, 0.095, 0.20, 12), SUIT_MATS.white, 0, 0, 0));
+  add('thigh_r', V(0, -0.04, 0), suitMesh(new THREE.CylinderGeometry(0.09, 0.095, 0.20, 12), SUIT_MATS.white, 0, 0, 0));
+
+  for (const m of meshes) m.visible = false;
+  return meshes;
+}
+
 export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character = null) {
   const group = new THREE.Group();
   scene.add(group);
 
   // ---- rigged character model (GLB/FBX) — swappable skins ----
   let model = null, mixer = null, actions = {};
+  let suitMeshes = [];
+  let suitOn = false;
   const resolved = {};
   let currentAnim = null;
 
@@ -96,6 +180,8 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
 
     model = buildCharacterModel(char);
     group.add(model);
+    group.updateMatrixWorld(true);
+    suitMeshes = buildSuit(model);
 
     mixer = new THREE.AnimationMixer(model);
     for (const clip of char.animations || []) {
@@ -223,7 +309,13 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
     group.position.y -= EYE_HEIGHT;
   }
 
+  function toggleSuit() {
+    suitOn = !suitOn;
+    for (const m of suitMeshes) m.visible = suitOn;
+    return suitOn;
+  }
+
   function elapsedSince(t) { return t < 0 ? 999 : performance.now() / 1000 - t; }
 
-  return { group, state, update, respawn, die, setCharacter, EYE_HEIGHT, get model() { return model; } };
+  return { group, state, update, respawn, die, setCharacter, toggleSuit, EYE_HEIGHT, get model() { return model; }, get suitOn() { return suitOn; } };
 }
