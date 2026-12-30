@@ -109,6 +109,8 @@ export function createPlayer(scene, world, spawnDir, character = null) {
   // ---- rigged character model (GLB/FBX) — swappable skins ----
   let model = null, mixer = null, actions = {};
   const resolved = {};
+  const modelBaseY = { y: 0 };
+  const skinned = [];
   let currentAnim = null;
 
   function setCharacter(char) {
@@ -122,6 +124,9 @@ export function createPlayer(scene, world, spawnDir, character = null) {
     model = buildCharacterModel(char);
     group.add(model);
     group.updateMatrixWorld(true);
+    modelBaseY.y = model.position.y;
+    skinned.length = 0;
+    model.traverse((o) => { if (o.isSkinnedMesh) skinned.push(o); });
 
     mixer = new THREE.AnimationMixer(model);
     for (const clip of char.animations || []) {
@@ -155,11 +160,17 @@ export function createPlayer(scene, world, spawnDir, character = null) {
     dead: false,
     impact: 0,   // landing impact speed, consumed by main each frame
   };
-  const surfUp = new THREE.Vector3(); // terrain normal underfoot while grounded
+  const surfUp = new THREE.Vector3(); // terrain normal underfoot
+  const bodyUp = new THREE.Vector3();  // smoothed body up — blends terrain→radial on steep slopes
   {
     const q = world.sampleTerrain(state.pos.x, state.pos.y, state.pos.z);
     surfUp.set(q.nx, q.ny, q.nz);
+    bodyUp.copy(surfUp);
   }
+  const _sDir = new THREE.Vector3(0, 0, 1); // uphill direction on the tangent plane
+  let lastSl = 0;                            // slope grade |dh/ds| underfoot
+  const _bodyT = new THREE.Vector3();       // upright blend target
+  let pitchCur = 0, plantCur = 0;           // smoothed lean + foot-plant offsets
   let lastJump = -1;
   const faceDir = new THREE.Vector3(0, 0, -1);
 
@@ -187,6 +198,11 @@ export function createPlayer(scene, world, spawnDir, character = null) {
     state.dead = false;
     const q = world.sampleTerrain(state.pos.x, state.pos.y, state.pos.z);
     surfUp.set(q.nx, q.ny, q.nz);
+    bodyUp.copy(surfUp);
+    lastSl = q.sl;
+    _sDir.set(q.sx, q.sy, q.sz);
+    pitchCur = 0;
+    plantCur = 0;
     if (actions[resolved.idle]) playAnim(resolved.idle);
     if (currentAnim) { currentAnim.time = 0; }
   }
@@ -194,6 +210,7 @@ export function createPlayer(scene, world, spawnDir, character = null) {
   const _up = new THREE.Vector3(), _tan = new THREE.Vector3(), _rad = new THREE.Vector3();
   const _des = new THREE.Vector3(), _dir = new THREE.Vector3(), _feet = new THREE.Vector3();
   const _slope = new THREE.Vector3();
+  const _corner = new THREE.Vector3();
 
   // camYaw: camera yaw; moveX/moveZ: -1..1; spaceHeld: jump; sprint
   function update(dt, camYaw, moveX, moveZ, spaceHeld, sprint) {
@@ -202,19 +219,34 @@ export function createPlayer(scene, world, spawnDir, character = null) {
     const { up, heading, right } = surfaceBasis(state.pos, camYaw);
     _up.copy(up);
 
+    // posture: lie along the terrain on gentle slopes, stand upright (radial)
+    // on steep ones — like a real person who doesn't recline on a cliff face.
+    // Runs before physics so feet seating and body orientation share bodyUp.
+    if (state.grounded) {
+      const t = THREE.MathUtils.clamp((lastSl - 0.12) / 0.7, 0, 0.7);
+      _bodyT.copy(surfUp).multiplyScalar(1 - t).addScaledVector(_up, t).normalize();
+      bodyUp.lerp(_bodyT, Math.min(1, 6 * dt)).normalize();
+    }
+
     if (state.dead) {
-      _feet.copy(state.pos).addScaledVector(surfUp, -EYE_HEIGHT);
+      _feet.copy(state.pos).addScaledVector(bodyUp, -EYE_HEIGHT);
       group.position.copy(_feet);
       group.up.copy(_up);
       return;
     }
 
-    // desired velocity on the tangent plane
+    // desired velocity on the tangent plane — grade along the move direction
+    // changes how fast you can actually go (real uphill cost / downhill pull)
     const speed = WALK_SPEED * (sprint ? SPRINT_MULT : 1);
     _des.set(0, 0, 0)
-      .addScaledVector(heading, moveZ * speed)
-      .addScaledVector(right, moveX * speed);
-    if (moveX !== 0 || moveZ !== 0) _des.normalize().multiplyScalar(speed);
+      .addScaledVector(heading, moveZ)
+      .addScaledVector(right, moveX);
+    if (moveX !== 0 || moveZ !== 0) {
+      _des.normalize();
+      const gA = lastSl * (_des.x * _sDir.x + _des.y * _sDir.y + _des.z * _sDir.z);
+      const mod = gA > 0 ? 1 - Math.min(0.5, gA * 0.9) : 1 + Math.min(0.45, -gA * 0.7);
+      _des.multiplyScalar(speed * mod);
+    }
 
     // split velocity into tangent + radial (gravity acts along -up)
     const radial = state.vel.dot(_up);
@@ -235,8 +267,14 @@ export function createPlayer(scene, world, spawnDir, character = null) {
         remaining -= dtSub;
         _dir.copy(state.pos).addScaledVector(state.vel, dtSub).normalize();
         const q = world.sampleTerrain(_dir.x, _dir.y, _dir.z);
-        // feet = eye pos - EYE_HEIGHT along the surface normal; exact radius
-        _feet.copy(state.pos).addScaledVector(surfUp, -EYE_HEIGHT);
+        // lunar gravity's component tangent to the slope: accelerate downhill,
+        // fight uphill — a real walker on regolith, not a rail
+        const dnc = _dir.x * q.nx + _dir.y * q.ny + _dir.z * q.nz;
+        state.vel.x += GRAVITY * (_dir.x - q.nx * dnc) * dtSub;
+        state.vel.y += GRAVITY * (_dir.y - q.ny * dnc) * dtSub;
+        state.vel.z += GRAVITY * (_dir.z - q.nz * dnc) * dtSub;
+        // feet = eye pos - EYE_HEIGHT along body up; exact radius
+        _feet.copy(state.pos).addScaledVector(bodyUp, -EYE_HEIGHT);
         const feetR = _feet.length();
         const surfR = R + q.h;
         const rise = surfR - feetR;
@@ -252,10 +290,12 @@ export function createPlayer(scene, world, spawnDir, character = null) {
           state.pos.addScaledVector(state.vel, dtSub);
           break;
         }
-        // accept: feet exactly on the surface, eye EYE_HEIGHT along its normal
+        // accept: feet exactly on the surface, eye EYE_HEIGHT along body up
         state.pos.copy(_dir).multiplyScalar(surfR)
-          .add(_slope.set(q.nx, q.ny, q.nz).multiplyScalar(EYE_HEIGHT));
+          .add(_slope.copy(bodyUp).multiplyScalar(EYE_HEIGHT));
         surfUp.set(q.nx, q.ny, q.nz);
+        lastSl = q.sl;
+        _sDir.set(q.sx, q.sy, q.sz);
       }
     } else {
       // ---- airborne: ballistic arc + landing ----
@@ -265,9 +305,9 @@ export function createPlayer(scene, world, spawnDir, character = null) {
       state.vel.copy(_tan).addScaledVector(_up, rad);
       state.pos.addScaledVector(state.vel, dt);
 
-      // feet = eye - EYE_HEIGHT along the (frozen) ground normal — keeps the
-      // feet rigid under the eye through jumps/falls with no re-seat pop
-      _feet.copy(state.pos).addScaledVector(surfUp, -EYE_HEIGHT);
+      // feet = eye - EYE_HEIGHT along the (frozen) body up — rigid through
+      // jumps/falls with no re-seat pop
+      _feet.copy(state.pos).addScaledVector(bodyUp, -EYE_HEIGHT);
       _dir.copy(_feet).normalize();
       const surfR = R + world.heightAtDir(_dir.x, _dir.y, _dir.z);
       if (_feet.length() <= surfR) {
@@ -275,11 +315,13 @@ export function createPlayer(scene, world, spawnDir, character = null) {
         if (fallSpeed > 6) state.impact = Math.max(state.impact, fallSpeed);
         const q = world.sampleTerrain(_dir.x, _dir.y, _dir.z);
         state.pos.copy(_dir).multiplyScalar(surfR)
-          .add(_slope.set(q.nx, q.ny, q.nz).multiplyScalar(EYE_HEIGHT));
+          .add(_slope.copy(bodyUp).multiplyScalar(EYE_HEIGHT));
         const vn = state.vel.dot(_dir);
         if (vn < 0) state.vel.addScaledVector(_dir, -vn); // keep tangential momentum
         state.grounded = true;
         surfUp.set(q.nx, q.ny, q.nz);
+        lastSl = q.sl;
+        _sDir.set(q.sx, q.sy, q.sz);
       }
     }
 
@@ -287,12 +329,19 @@ export function createPlayer(scene, world, spawnDir, character = null) {
     _tan.copy(state.vel).addScaledVector(_up, -state.vel.dot(_up));
     const hSpeed = _tan.length();
 
+    // lean into slopes like a real walker: pitch forward uphill, back downhill
+    const moveDir = hSpeed > 0.5 ? _rad.copy(_tan).normalize() : faceDir;
+    const gradeAlong = lastSl * (moveDir.x * _sDir.x + moveDir.y * _sDir.y + moveDir.z * _sDir.z);
+    const pitchT = THREE.MathUtils.clamp(Math.atan(gradeAlong) * 0.7, -0.45, 0.45);
+    pitchCur += (pitchT - pitchCur) * Math.min(1, 8 * dt);
+    if (model) model.rotation.x = pitchCur;
+
     // face movement direction (smoothed)
     if (hSpeed > 0.5) {
       _rad.copy(_tan).normalize();
       faceDir.lerp(_rad, Math.min(1, 12 * dt)).normalize();
-      _feet.copy(state.pos).addScaledVector(surfUp, -EYE_HEIGHT);
-      group.up.copy(surfUp);
+      _feet.copy(state.pos).addScaledVector(bodyUp, -EYE_HEIGHT);
+      group.up.copy(bodyUp);
       group.lookAt(_feet.addScaledVector(faceDir, 10));
     }
 
@@ -302,10 +351,36 @@ export function createPlayer(scene, world, spawnDir, character = null) {
     else if (hSpeed > 0.5) playAnim(resolved.walk);
     else playAnim(resolved.idle);
 
-    const effUp = surfUp;
-    _feet.copy(state.pos).addScaledVector(effUp, -EYE_HEIGHT);
+    _feet.copy(state.pos).addScaledVector(bodyUp, -EYE_HEIGHT);
     group.position.copy(_feet);
-    group.up.copy(effUp);
+    group.up.copy(bodyUp);
+
+    // foot planting: settle the model so its lowest animated vertex touches
+    // the sole plane — kills both hover and clip from the walk cycle
+    if (model && skinned.length) {
+      group.updateMatrixWorld(true);
+      let low = Infinity;
+      for (const m of skinned) {
+        m.computeBoundingBox();
+        const b = m.boundingBox;
+        if (!b) continue;
+        m.updateWorldMatrix(true, false);
+        for (let i = 0; i < 8; i++) {
+          _corner.set(
+            i & 1 ? b.max.x : b.min.x,
+            i & 2 ? b.max.y : b.min.y,
+            i & 4 ? b.max.z : b.min.z).applyMatrix4(m.matrixWorld);
+          const hh = (_corner.x - group.position.x) * bodyUp.x +
+                     (_corner.y - group.position.y) * bodyUp.y +
+                     (_corner.z - group.position.z) * bodyUp.z;
+          if (hh < low) low = hh;
+        }
+      }
+      if (low < Infinity) {
+        plantCur += (THREE.MathUtils.clamp(-low, -0.12, 0.12) - plantCur) * Math.min(1, 10 * dt);
+        model.position.y = modelBaseY.y + plantCur;
+      }
+    }
   }
 
   function elapsedSince(t) { return t < 0 ? 999 : performance.now() / 1000 - t; }
