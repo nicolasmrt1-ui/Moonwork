@@ -45,6 +45,7 @@ function mulberry32(seed) {
 // bilinear-samples the real LOLA DEM, shared by mesh + gameplay so
 // collision always matches the rendered surface
 export const MOON_R = 550;
+const VERT_EXAG = 5; // vertical exaggeration vs true lunar proportions
 
 export function heightAtDir(x, y, z) {
   if (!dem) return 0;
@@ -65,8 +66,9 @@ export function heightAtDir(x, y, z) {
   const i01 = y1 * DEM_W + x0, i11 = y1 * DEM_W + x1;
   const v = (dem[i00] * (1 - tx) + dem[i10] * tx) * (1 - ty)
           + (dem[i01] * (1 - tx) + dem[i11] * tx) * ty;
-  // true proportions: real meters scaled onto our globe, no exaggeration
-  return (v * 0.5 - 10000) * (MOON_R / REAL_MOON_R);
+  // real meters -> world units, with vertical exaggeration for gameplay
+  // (true scale is only ~+-3u of relief; 5x gives craters you can feel)
+  return (v * 0.5 - 10000) * (MOON_R / REAL_MOON_R) * VERT_EXAG;
 }
 
 export function surfaceRadius(x, y, z) {
