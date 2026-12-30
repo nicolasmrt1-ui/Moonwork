@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { clone as skeletonClone } from 'three/addons/utils/SkeletonUtils.js';
 
-const GRAVITY = -7.5;          // moon-ish gravity (arcade feel)
-const JUMP_VEL = 4.2;
+// 1 world unit = 1 meter. Real lunar gravity is 1.62 m/s^2 — jumps are
+// properly floaty and falls are gentle, just like the Apollo footage.
+const GRAVITY = -1.62;
+const JUMP_VEL = 3.0;          // ~2.8 m apex at lunar g
 const JUMP_COOLDOWN = 0.28;
-const WALK_SPEED = 7;
+const WALK_SPEED = 4.5;        // brisk jog in m/s; sprint x1.8 ≈ 8.1
 const SPRINT_MULT = 1.8;
-const EYE_HEIGHT = 1.55;
+const EYE_HEIGHT = 1.62;       // eye line of a 1.80 m male
 const MAX_SLOPE = Math.tan(THREE.MathUtils.degToRad(52)); // steepest walkable grade
 const STEP_UP = 0.55;     // max ledge rise the walker can step onto
 const SNAP_DOWN = 0.9;    // max drop snapped to before going airborne
@@ -57,11 +59,11 @@ function resolveClip(char, key) {
 // clone + normalize a skin's body, attach hairstyle meshes to the Head bone
 export function buildCharacterModel(char) {
   const model = skeletonClone(char.scene);
-  // normalize: ~1.7m tall, feet at y=0, centered
+  // normalize: 1.80 m tall, feet at y=0, centered
   model.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(model);
   const h = box.max.y - box.min.y || 1;
-  const s = 1.7 / h;
+  const s = 1.8 / h;
   model.scale.setScalar(s);
   model.position.sub(new THREE.Vector3(
     (box.min.x + box.max.x) / 2 * s,

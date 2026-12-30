@@ -70,7 +70,7 @@ const abilHackEl = document.getElementById('abil-hack');
 
 // ---------- game state ----------
 let state = 'menu'; // menu | playing | paused | dead
-let camYaw = 0, camPitch = -0.15, camDist = 7.2;
+let camYaw = 0, camPitch = -0.15, camDist = 5.5;
 let hp = 100, hpMax = 100;
 const keys = new Set();
 let hintTimer = 0;
@@ -248,7 +248,7 @@ document.addEventListener('mousemove', (e) => {
 
 addEventListener('wheel', (e) => {
   if (state !== 'playing') return;
-  camDist = THREE.MathUtils.clamp(camDist + e.deltaY * 0.01, 2.8, 14);
+  camDist = THREE.MathUtils.clamp(camDist + e.deltaY * 0.01, 2.2, 12);
 }, { passive: true });
 
 document.addEventListener('pointerlockchange', () => {
@@ -320,7 +320,7 @@ const _WORLD_UP = new THREE.Vector3(0, 1, 0);
 
 function updateCamera(dt) {
   const head = player.state.pos;
-  const dist = camDist, shoulder = 0.9;
+  const dist = camDist, shoulder = 0.55; // ~shoulder width of a 1.8 m male
   const { up, heading, right } = surfaceBasis(head, camYaw);
   const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
 
@@ -329,7 +329,7 @@ function updateCamera(dt) {
   _camPos.copy(head)
     .addScaledVector(_fwd, -dist)
     .addScaledVector(right, shoulder)
-    .addScaledVector(up, 0.4);
+    .addScaledVector(up, 0.35);
 
   // keep camera above terrain (radial clamp)
   _camDir.copy(_camPos).normalize();
