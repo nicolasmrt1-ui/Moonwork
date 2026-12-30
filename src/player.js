@@ -247,7 +247,7 @@ export function createPlayer(scene, world, spawnDir, character = null) {
     if (moveX !== 0 || moveZ !== 0) {
       _des.normalize();
       const gA = lastSl * (_des.x * _sDir.x + _des.y * _sDir.y + _des.z * _sDir.z);
-      const mod = gA > 0 ? 1 - Math.min(0.5, gA * 0.9) : 1 + Math.min(0.45, -gA * 0.7);
+      const mod = gA > 0 ? 1 - Math.min(0.3, gA * 0.6) : 1 + Math.min(0.35, -gA * 0.5);
       _des.multiplyScalar(speed * mod);
     }
 
@@ -273,7 +273,7 @@ export function createPlayer(scene, world, spawnDir, character = null) {
         // lunar gravity's component tangent to the slope, damped — you feel
         // uphill cost and downhill pull without uncontrollable sliding
         const dnc = _dir.x * q.nx + _dir.y * q.ny + _dir.z * q.nz;
-        const gk = GRAVITY * 0.35 * dtSub;
+        const gk = GRAVITY * 0.25 * dtSub;
         state.vel.x += gk * (_dir.x - q.nx * dnc);
         state.vel.y += gk * (_dir.y - q.ny * dnc);
         state.vel.z += gk * (_dir.z - q.nz * dnc);
