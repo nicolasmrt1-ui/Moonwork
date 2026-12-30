@@ -23,7 +23,7 @@ function mulberry32(seed) {
   };
 }
 
-function makeNoise2D(seed = 1) {
+function makeNoise3D(seed = 1) {
   const rand = mulberry32(seed);
   const p = [...Array(256).keys()];
   for (let i = 255; i > 0; i--) {
@@ -32,61 +32,74 @@ function makeNoise2D(seed = 1) {
   }
   const perm = new Uint8Array(512);
   for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
-  const val = (ix, iy) => perm[(perm[ix & 255] + iy) & 255] / 255;
+  const val = (ix, iy, iz) => perm[(perm[(perm[ix & 255] + iy) & 255] + iz) & 255] / 255;
   const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);
-  return function noise(x, y) {
-    const X = Math.floor(x), Y = Math.floor(y);
-    const xf = x - X, yf = y - Y;
-    const u = fade(xf), v = fade(yf);
-    const a = val(X, Y), b = val(X + 1, Y), c = val(X, Y + 1), d = val(X + 1, Y + 1);
-    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; // 0..1
+  return function noise(x, y, z) {
+    const X = Math.floor(x), Y = Math.floor(y), Z = Math.floor(z);
+    const xf = x - X, yf = y - Y, zf = z - Z;
+    const u = fade(xf), v = fade(yf), w = fade(zf);
+    const c000 = val(X, Y, Z), c100 = val(X + 1, Y, Z);
+    const c010 = val(X, Y + 1, Z), c110 = val(X + 1, Y + 1, Z);
+    const c001 = val(X, Y, Z + 1), c101 = val(X + 1, Y, Z + 1);
+    const c011 = val(X, Y + 1, Z + 1), c111 = val(X + 1, Y + 1, Z + 1);
+    const x00 = c000 + (c100 - c000) * u, x10 = c010 + (c110 - c010) * u;
+    const x01 = c001 + (c101 - c001) * u, x11 = c011 + (c111 - c011) * u;
+    const y0 = x00 + (x10 - x00) * v, y1 = x01 + (x11 - x01) * v;
+    return y0 + (y1 - y0) * w; // 0..1
   };
 }
 
-function fbm(noise, x, y, octaves = 4, lac = 2, gain = 0.5) {
+function fbm3(noise, x, y, z, octaves = 4, lac = 2, gain = 0.5) {
   let amp = 1, freq = 1, sum = 0, norm = 0;
   for (let i = 0; i < octaves; i++) {
-    sum += noise(x * freq, y * freq) * amp;
+    sum += noise(x * freq, y * freq, z * freq) * amp;
     norm += amp;
     amp *= gain; freq *= lac;
   }
   return sum / norm;
 }
 
-const n1 = makeNoise2D(1337);
-const n2 = makeNoise2D(9001);
-const n3 = makeNoise2D(4242);
+const n1 = makeNoise3D(1337);
+const n2 = makeNoise3D(9001);
+const n3 = makeNoise3D(4242);
 
-// ---------- terrain height function (shared by mesh + gameplay) ----------
+// ---------- spherical moon terrain ----------
+// the world is a globe of radius MOON_R centered on the origin; heightAtDir
+// returns the radial offset for a unit direction, shared by mesh + gameplay
+export const MOON_R = 550;
+
 const CRATERS = [];
 {
   const rand = mulberry32(77);
-  for (let i = 0; i < 45; i++) {
-    const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * 950;
+  for (let i = 0; i < 60; i++) {
+    const u = rand() * 2 - 1, th = rand() * Math.PI * 2;
+    const s = Math.sqrt(1 - u * u);
+    const angR = 0.03 + rand() * 0.07; // angular radius (rad)
     CRATERS.push({
-      x: Math.cos(a) * r, z: Math.sin(a) * r,
-      radius: 14 + rand() * 55,
-      depth: 3 + rand() * 9,
+      x: s * Math.cos(th), y: u, z: s * Math.sin(th),
+      cosR: Math.cos(angR), depth: 4 + rand() * 10,
     });
   }
 }
 
-function heightRaw(x, z) {
-  let h = (fbm(n1, x * 0.004, z * 0.004) - 0.5) * 46;      // rolling dunes
-  h += (fbm(n2, x * 0.02, z * 0.02) - 0.5) * 7;             // detail
-  h += Math.sin(x * 0.0015) * Math.cos(z * 0.0018) * 8;     // broad swells
+export function heightAtDir(x, y, z) {
+  let h = (fbm3(n1, x * 4, y * 4, z * 4) - 0.5) * 40;    // rolling dunes
+  h += (fbm3(n2, x * 15, y * 15, z * 15) - 0.5) * 7;      // detail
+  h += (fbm3(n3, x * 4.5, y * 4.5, z * 4.5) - 0.5) * 10;  // broad swells
   for (const c of CRATERS) {
-    const dx = x - c.x, dz = z - c.z;
-    const d2 = dx * dx + dz * dz;
-    if (d2 < c.radius * c.radius) {
-      const t = 1 - Math.sqrt(d2) / c.radius;
+    const dot = x * c.x + y * c.y + z * c.z;
+    if (dot > c.cosR) {
+      const t = (dot - c.cosR) / (1 - c.cosR);
       h -= c.depth * t * t * (3 - 2 * t); // smooth crater bowl
     }
   }
   return h;
 }
 
-export const heightAt = heightRaw;
+export function surfaceRadius(x, y, z) {
+  const l = Math.hypot(x, y, z) || 1;
+  return MOON_R + heightAtDir(x / l, y / l, z / l);
+}
 
 // ---------- NASA photo Earth (Artemis II, art002e023506) ----------
 // real spacecraft photo as a camera-facing sprite. The photo shows roughly a
@@ -305,7 +318,7 @@ function buildSky(scene) {
 
   // Earth — NASA Artemis II photograph as a camera-facing sprite
   const earthGroup = new THREE.Group();
-  earthGroup.position.set(0, 780, -2400);
+  earthGroup.position.set(0, 1400, -2400);
   const earth = makeEarthSprite();
   earthGroup.add(earth);
 
@@ -331,26 +344,26 @@ function buildLights(scene, playerPos) {
   const hemi = new THREE.HemisphereLight(0x8899bb, 0x221133, 0.3);
   // earthshine: faint blue fill from the Earth direction
   const earthshine = new THREE.DirectionalLight(0x5577ff, 0.18);
-  earthshine.position.set(0, 780, -2400);
+  earthshine.position.set(0, 1400, -2400);
   scene.add(ambient, hemi, earthshine);
   return { sun, ambient, hemi, earthshine };
 }
 
-// ---------- terrain mesh ----------
+// ---------- terrain mesh: displaced sphere ----------
 function buildTerrain() {
-  const SIZE = 2400, SEG = 300;
-  const geo = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG);
-  geo.rotateX(-Math.PI / 2);
+  const geo = new THREE.SphereGeometry(MOON_R, 180, 140);
   const posAttr = geo.attributes.position;
   const colors = new Float32Array(posAttr.count * 3);
   const cA = new THREE.Color(0x8a8a92), cB = new THREE.Color(0x6f6f78), cC = new THREE.Color(0x9a9aa2);
   const tmp = new THREE.Color();
   for (let i = 0; i < posAttr.count; i++) {
-    const x = posAttr.getX(i), z = posAttr.getZ(i);
-    const h = heightAt(x, z);
-    posAttr.setY(i, h);
+    const px = posAttr.getX(i), py = posAttr.getY(i), pz = posAttr.getZ(i);
+    const l = Math.hypot(px, py, pz) || 1;
+    const dx = px / l, dy = py / l, dz = pz / l;
+    const h = heightAtDir(dx, dy, dz);
+    posAttr.setXYZ(i, dx * (MOON_R + h), dy * (MOON_R + h), dz * (MOON_R + h));
     // grey variation + darker low spots
-    const n = fbm(n3, x * 0.01, z * 0.01, 3);
+    const n = fbm3(n3, dx * 8, dy * 8, dz * 8, 3);
     tmp.copy(cA).lerp(cB, n).lerp(cC, Math.min(1, Math.max(0, (h + 20) / 60)));
     // vertex colors act as a tint over the Polyhaven regolith texture — brighten to compensate
     colors[i * 3] = tmp.r * 1.7; colors[i * 3 + 1] = tmp.g * 1.7; colors[i * 3 + 2] = tmp.b * 1.7;
@@ -374,9 +387,12 @@ export function createWorld(scene) {
   const lights = buildLights(scene);
 
   return {
-    heightAt,
+    moonRadius: MOON_R,
+    heightAtDir,
+    surfaceRadius,
     colliders: [],
-    spawn: { x: 0, z: 5 },
+    // spawn on the upper hemisphere, tilted toward Earth's azimuth (-Z)
+    spawnDir: new THREE.Vector3(0, 0.9, -0.44).normalize(),
     earth: sky.earth,
     lights,
 

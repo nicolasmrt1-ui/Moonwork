@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import './style.css';
 import { loadAssets } from './assets.js';
 import { createWorld } from './world.js';
-import { createPlayer, buildCharacterModel } from './player.js';
+import { createPlayer, buildCharacterModel, surfaceBasis } from './player.js';
 
 function fatal(msg) {
   console.error('[Moonwork]', msg);
@@ -45,7 +45,7 @@ const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 90
 scene.add(camera);
 
 const world = createWorld(scene);
-const player = createPlayer(scene, world.heightAt, world.spawn, assets.characters?.[0] || assets.character);
+const player = createPlayer(scene, world, world.spawnDir, assets.characters?.[0] || assets.character);
 
 // ---------- DOM ----------
 const hud = document.getElementById('hud');
@@ -141,7 +141,7 @@ camoShield.visible = false;
 const camoMats = new Map();
 const fxRings = [];
 
-function spawnRing(x, y, z, maxScale, dur, color = 0x55eeff) {
+function spawnRing(x, y, z, maxScale, dur, color = 0x55eeff, up = null) {
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(0.35, 0.5, 40),
     new THREE.MeshBasicMaterial({
@@ -149,11 +149,13 @@ function spawnRing(x, y, z, maxScale, dur, color = 0x55eeff) {
       blending: THREE.AdditiveBlending, depthWrite: false,
     })
   );
-  ring.rotation.x = -Math.PI / 2;
+  if (up) ring.quaternion.setFromUnitVectors(_ringFwd, up);
+  else ring.rotation.x = -Math.PI / 2;
   ring.position.set(x, y, z);
   scene.add(ring);
   fxRings.push({ mesh: ring, t: 0, dur, maxScale });
 }
+const _ringFwd = new THREE.Vector3(0, 0, 1);
 
 function abilitiesReady() {
   return state === 'playing';
@@ -163,25 +165,24 @@ function tryBlink() {
   if (!abilitiesReady() || ABIL.blink.left > 0) return;
   ABIL.blink.left = ABIL.blink.max;
   const p = player.state.pos;
+  const { up, heading, right } = surfaceBasis(p, camYaw);
   const mx = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
   const mz = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
-  let dx, dz;
-  if (mx || mz) {
-    const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
-    dx = -sin * mz + cos * mx;
-    dz = -cos * mz - sin * mx;
-  } else {
-    dx = -Math.sin(camYaw); dz = -cos(camYaw);
-  }
-  const len = Math.hypot(dx, dz) || 1;
-  const dist = 4.5;
-  p.x += (dx / len) * dist;
-  p.z += (dz / len) * dist;
-  p.y = world.heightAt(p.x, p.z) + player.EYE_HEIGHT;
+  const dir = new THREE.Vector3()
+    .addScaledVector(heading, mz)
+    .addScaledVector(right, mx);
+  if (dir.lengthSq() < 1e-6) dir.copy(heading);
+  dir.normalize();
+  // teleport along the tangent, then re-seat on the surface
+  p.addScaledVector(dir, 4.5);
+  const d = p.clone().normalize();
+  const h = world.heightAtDir(d.x, d.y, d.z);
+  p.copy(d).multiplyScalar(world.moonRadius + h + player.EYE_HEIGHT);
   player.state.vel.set(0, 0, 0);
   blinkHide = 0.16;
   fovKick = 9;
-  spawnRing(p.x, world.heightAt(p.x, p.z) + 0.15, p.z, 7, 0.45);
+  const ringPos = p.clone().addScaledVector(up, -(player.EYE_HEIGHT - 0.15));
+  spawnRing(ringPos.x, ringPos.y, ringPos.z, 7, 0.45, 0x55eeff, up);
 }
 
 function setCamo(on) {
@@ -207,7 +208,9 @@ function tryHack() {
   const p = player.state.pos;
   // neural surge — restores a burst of integrity
   hp = Math.min(hpMax, hp + 15);
-  spawnRing(p.x, p.y - player.EYE_HEIGHT + 0.3, p.z, 12, 0.7);
+  const up = p.clone().normalize();
+  const ringPos = p.clone().addScaledVector(up, -(player.EYE_HEIGHT - 0.3));
+  spawnRing(ringPos.x, ringPos.y, ringPos.z, 12, 0.7, 0x55eeff, up);
 }
 
 // ---------- input ----------
@@ -304,34 +307,47 @@ startBtn.addEventListener('click', (e) => {
 // ---------- helpers ----------
 const _camTarget = new THREE.Vector3();
 const _camPos = new THREE.Vector3();
+const _camDir = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
+const _WORLD_UP = new THREE.Vector3(0, 1, 0);
 
 function updateCamera(dt) {
   const head = player.state.pos;
   const dist = camDist, shoulder = 0.9;
-
-  // camera offset from yaw/pitch
+  const { up, heading, right } = surfaceBasis(head, camYaw);
   const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
-  _fwd.set(-Math.sin(camYaw) * cp, sp, -Math.cos(camYaw) * cp).normalize();
+
+  // camera forward = heading pitched around the local right axis
+  _fwd.copy(heading).multiplyScalar(cp).addScaledVector(up, sp).normalize();
   _camPos.copy(head)
     .addScaledVector(_fwd, -dist)
-    .add(new THREE.Vector3(Math.cos(camYaw) * shoulder, 0.4, -Math.sin(camYaw) * shoulder));
+    .addScaledVector(right, shoulder)
+    .addScaledVector(up, 0.4);
 
-  // keep camera above terrain
-  const minY = world.heightAt(_camPos.x, _camPos.z) + 0.6;
-  if (_camPos.y < minY) _camPos.y = minY;
+  // keep camera above terrain (radial clamp)
+  _camDir.copy(_camPos).normalize();
+  const camSurf = world.surfaceRadius(_camDir.x, _camDir.y, _camDir.z) + 0.6;
+  if (_camPos.length() < camSurf) _camPos.copy(_camDir).multiplyScalar(camSurf);
 
   // smooth follow
   camera.position.lerp(_camPos, 1 - Math.exp(-14 * dt));
   _camTarget.copy(head).addScaledVector(_fwd, 8);
+  camera.up.copy(up);
   camera.lookAt(_camTarget);
 }
 
-// menu cinematic: slow orbit around spawn
+// menu cinematic: slow orbit around spawn on the sphere
+const _menuDir = new THREE.Vector3(), _menuPerp = new THREE.Vector3();
 function menuCamera(t) {
-  const r = 60;
-  camera.position.set(Math.cos(t * 0.08) * r, world.heightAt(Math.cos(t * 0.08) * r, Math.sin(t * 0.08) * r) + 18, Math.sin(t * 0.08) * r);
-  camera.lookAt(0, world.heightAt(0, 0) + 2, 0);
+  const sd = world.spawnDir;
+  _menuPerp.crossVectors(_WORLD_UP, sd).normalize();
+  const a = t * 0.08;
+  _menuDir.copy(sd).multiplyScalar(Math.cos(a)).addScaledVector(_menuPerp, Math.sin(a)).normalize();
+  const surf = world.surfaceRadius(_menuDir.x, _menuDir.y, _menuDir.z);
+  camera.position.copy(_menuDir).multiplyScalar(surf + 22);
+  const lookDir = sd.clone().multiplyScalar(surf);
+  camera.up.copy(sd);
+  camera.lookAt(lookDir.x, lookDir.y, lookDir.z);
 }
 
 // ---------- survival: fall damage only — open moon, no resources ----------

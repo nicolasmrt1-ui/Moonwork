@@ -7,7 +7,25 @@ const JUMP_COOLDOWN = 0.28;
 const WALK_SPEED = 7;
 const SPRINT_MULT = 1.8;
 const EYE_HEIGHT = 1.55;
-const BOUND_RADIUS = 1050;
+
+// ---- spherical surface frame ----
+// the moon is a globe centered on the origin; "up" is the radial direction.
+// camYaw rotates the heading around local up, with yaw=0 facing world -Z
+// projected onto the tangent plane (matches the old flat-world camera).
+const _bUp = new THREE.Vector3(), _bF0 = new THREE.Vector3(), _bHead = new THREE.Vector3();
+const _bRight = new THREE.Vector3(), _bRef = new THREE.Vector3();
+export function surfaceBasis(pos, camYaw) {
+  const up = _bUp.copy(pos).normalize();
+  // yaw-0 forward: world -Z projected onto the tangent plane
+  _bRef.set(0, 0, -1).addScaledVector(up, up.z); // ref - up*(ref·up), ref·up=-up.z
+  if (_bRef.lengthSq() < 1e-6) _bRef.set(1, 0, 0).addScaledVector(up, -up.x);
+  const f0 = _bF0.copy(_bRef).normalize();
+  const cy = Math.cos(camYaw), sy = Math.sin(camYaw);
+  // heading = f0*cos + (up×f0)*sin  (rotation about up)
+  _bHead.crossVectors(up, f0).multiplyScalar(sy).addScaledVector(f0, cy).normalize();
+  _bRight.crossVectors(_bHead, up).normalize();
+  return { up, heading: _bHead, right: _bRight };
+}
 
 // clip names in the Universal Animation Library are exact ('Idle_Loop',
 // 'Sprint_Loop', 'Jump_Loop', 'Death01') — prefer exact match, substring fallback
@@ -159,9 +177,10 @@ export function buildSuit(model) {
   return meshes;
 }
 
-export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character = null) {
+export function createPlayer(scene, world, spawnDir, character = null) {
   const group = new THREE.Group();
   scene.add(group);
+  const R = world.moonRadius;
 
   // ---- rigged character model (GLB/FBX) — swappable skins ----
   let model = null, mixer = null, actions = {};
@@ -200,14 +219,19 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
   }
   setCharacter(character);
 
+  const spawnPos = (dir) => {
+    const h = world.heightAtDir(dir.x, dir.y, dir.z);
+    return dir.clone().multiplyScalar(R + h + EYE_HEIGHT);
+  };
   const state = {
-    pos: new THREE.Vector3(spawn.x, heightAt(spawn.x, spawn.z) + EYE_HEIGHT, spawn.z),
+    pos: spawnPos(spawnDir.clone().normalize()),
     vel: new THREE.Vector3(),
     grounded: true,
     dead: false,
     impact: 0,   // landing impact speed, consumed by main each frame
   };
   let lastJump = -1;
+  const faceDir = new THREE.Vector3(0, 0, -1);
 
   function playAnim(name, fade = 0.18) {
     const next = actions[name];
@@ -228,75 +252,77 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
   }
 
   function respawn() {
-    state.pos.set(spawn.x, heightAt(spawn.x, spawn.z) + EYE_HEIGHT + 1, spawn.z);
+    state.pos.copy(spawnPos(spawnDir.clone().normalize()));
     state.vel.set(0, 0, 0);
     state.dead = false;
     if (actions[resolved.idle]) playAnim(resolved.idle);
     if (currentAnim) { currentAnim.time = 0; }
   }
 
+  const _up = new THREE.Vector3(), _tan = new THREE.Vector3(), _rad = new THREE.Vector3();
+  const _des = new THREE.Vector3(), _dir = new THREE.Vector3(), _feet = new THREE.Vector3();
+
   // camYaw: camera yaw; moveX/moveZ: -1..1; spaceHeld: jump; sprint
   function update(dt, camYaw, moveX, moveZ, spaceHeld, sprint) {
     if (mixer) mixer.update(dt);
 
+    const { up, heading, right } = surfaceBasis(state.pos, camYaw);
+    _up.copy(up);
+
     if (state.dead) {
-      group.position.copy(state.pos);
-      group.position.y -= EYE_HEIGHT;
+      _feet.copy(state.pos).addScaledVector(_up, -EYE_HEIGHT);
+      group.position.copy(_feet);
+      group.up.copy(_up);
       return;
     }
 
-    const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
-    let dx = 0, dz = 0;
-    if (moveX !== 0 || moveZ !== 0) {
-      dx = -sin * moveZ + cos * moveX;
-      dz = -cos * moveZ - sin * moveX;
-      const len = Math.hypot(dx, dz) || 1;
-      dx /= len; dz /= len;
-    }
-
+    // desired velocity on the tangent plane
     const speed = WALK_SPEED * (sprint ? SPRINT_MULT : 1);
-    const tx = dx * speed, tz = dz * speed;
+    _des.set(0, 0, 0)
+      .addScaledVector(heading, moveZ * speed)
+      .addScaledVector(right, moveX * speed);
+    if (moveX !== 0 || moveZ !== 0) _des.normalize().multiplyScalar(speed);
+
+    // split velocity into tangent + radial (gravity acts along -up)
+    const radial = state.vel.dot(_up);
+    _tan.copy(state.vel).addScaledVector(_up, -radial);
     const k = 1 - Math.exp(-10 * dt);
-    state.vel.x += (tx - state.vel.x) * k;
-    state.vel.z += (tz - state.vel.z) * k;
+    _tan.lerp(_des, k);
+    let rad = radial + GRAVITY * dt;
 
     // jump (on press, ground only) — flight returns with the suit system
-    state.vel.y += GRAVITY * dt;
     if (spaceHeld && state.grounded && elapsedSince(lastJump) > JUMP_COOLDOWN) {
-      state.vel.y = JUMP_VEL;
+      rad = JUMP_VEL;
       state.grounded = false;
       lastJump = performance.now() / 1000;
     }
 
-    state.pos.x += state.vel.x * dt;
-    state.pos.z += state.vel.z * dt;
-    state.pos.y += state.vel.y * dt;
+    state.vel.copy(_tan).addScaledVector(_up, rad);
+    state.pos.addScaledVector(state.vel, dt);
 
-    const r = Math.hypot(state.pos.x, state.pos.z);
-    if (r > BOUND_RADIUS) {
-      const s = BOUND_RADIUS / r;
-      state.pos.x *= s; state.pos.z *= s;
-      state.vel.x *= -0.3; state.vel.z *= -0.3;
-    }
-
-    const groundY = heightAt(state.pos.x, state.pos.z) + EYE_HEIGHT;
-    if (state.pos.y <= groundY) {
-      if (state.vel.y < -6) state.impact = Math.max(state.impact, -state.vel.y);
-      state.pos.y = groundY;
-      state.vel.y = 0;
+    // ground: radial distance vs displaced sphere surface
+    _dir.copy(state.pos).normalize();
+    const surfR = R + world.heightAtDir(_dir.x, _dir.y, _dir.z);
+    const groundR = surfR + EYE_HEIGHT;
+    const r = state.pos.length();
+    if (r <= groundR) {
+      const fallSpeed = -state.vel.dot(_up);
+      if (fallSpeed > 6) state.impact = Math.max(state.impact, fallSpeed);
+      state.pos.copy(_dir).multiplyScalar(groundR);
+      state.vel.copy(_tan); // kill radial velocity
       state.grounded = true;
     } else {
-      state.grounded = state.pos.y - groundY < 0.05;
+      state.grounded = r - groundR < 0.05;
     }
 
-    // face movement direction
-    const hSpeed = Math.hypot(state.vel.x, state.vel.z);
+    // face movement direction (smoothed)
+    const hSpeed = _tan.length();
     if (hSpeed > 0.5) {
-      const targetYaw = Math.atan2(state.vel.x, state.vel.z);
-      let d = targetYaw - group.rotation.y;
-      while (d > Math.PI) d -= Math.PI * 2;
-      while (d < -Math.PI) d += Math.PI * 2;
-      group.rotation.y += d * Math.min(1, 12 * dt);
+      _rad.copy(_tan).normalize();
+      faceDir.lerp(_rad, Math.min(1, 12 * dt)).normalize();
+      _feet.copy(state.pos).addScaledVector(_up, -EYE_HEIGHT);
+      group.up.copy(_up);
+      group.lookAt(_feet.addScaledVector(faceDir, 10));
     }
 
     // ---- animation state — freefall pose for all airborne movement ----
@@ -305,8 +331,9 @@ export function createPlayer(scene, heightAt, spawn = { x: 0, z: 0 }, character 
     else if (hSpeed > 0.5) playAnim(resolved.walk);
     else playAnim(resolved.idle);
 
-    group.position.copy(state.pos);
-    group.position.y -= EYE_HEIGHT;
+    _feet.copy(state.pos).addScaledVector(_up, -EYE_HEIGHT);
+    group.position.copy(_feet);
+    group.up.copy(_up);
   }
 
   function toggleSuit() {
