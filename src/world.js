@@ -429,8 +429,8 @@ export function createWorld(scene) {
     heightAtDir,
     surfaceRadius,
     sampleTerrain,
-    // spawn on the south pole
-    spawnDir: new THREE.Vector3(0, -1, 0),
+    // spawn on the dayside (~38 deg sun elevation), Earth ~35 deg up
+    spawnDir: new THREE.Vector3(0.78, 0.52, -0.36).normalize(),
     earth: sky.earth,
     lights,
 
