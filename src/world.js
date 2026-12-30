@@ -112,7 +112,7 @@ function makeEarthSprite() {
     color: 0x9fd0ff, transparent: true, opacity: 0.55,
     blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
   }));
-  glow.scale.set(1600, 1600, 1);
+  glow.scale.set(1500, 1500, 1);
   glow.center.set(0.5, 0.5);
   glow.renderOrder = -1;
   glow.frustumCulled = false;
