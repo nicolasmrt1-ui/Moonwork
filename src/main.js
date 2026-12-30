@@ -93,8 +93,8 @@ function renderPortraits() {
   pScene.add(new THREE.HemisphereLight(0xcfe0ff, 0x14141c, 1.4));
   const key = new THREE.DirectionalLight(0xffffff, 2.4); key.position.set(2, 3, 3); pScene.add(key);
   const rim = new THREE.DirectionalLight(0x66aaff, 1.2); rim.position.set(-2, 2, -2); pScene.add(rim);
-  const pc = new THREE.PerspectiveCamera(32, 1, 0.1, 20);
-  pc.position.set(0, 1.25, 2.5);
+  const pc = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
+  pc.position.set(0, 1.3, 3.1);
   pc.lookAt(0, 0.85, 0);
 
   const prevSize = renderer.getSize(new THREE.Vector2());
