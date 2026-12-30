@@ -92,7 +92,7 @@ export const heightAt = heightRaw;
 // real spacecraft photo as a camera-facing sprite; near-black space is keyed
 // out so the starfield shows through around the planet
 const EARTH_PHOTO = '/assets/sky/earth_art002e023506.jpg';
-const EARTH_DISK_U = 0.445, EARTH_DISK_V = 0.626; // disk centroid in texture space
+const EARTH_DISK_U = 0.48, EARTH_DISK_V = 0.60; // disk centroid in texture space
 
 function makeEarthSprite() {
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
@@ -157,7 +157,7 @@ function buildSky(scene) {
 
   // Earth — NASA Artemis II photograph as a camera-facing sprite
   const earthGroup = new THREE.Group();
-  earthGroup.position.set(0, 430, -2400);
+  earthGroup.position.set(0, 780, -2400);
   const earth = makeEarthSprite();
   earthGroup.add(earth);
 
@@ -200,7 +200,7 @@ function buildLights(scene, playerPos) {
   const hemi = new THREE.HemisphereLight(0x8899bb, 0x221133, 0.3);
   // earthshine: faint blue fill from the Earth direction
   const earthshine = new THREE.DirectionalLight(0x5577ff, 0.18);
-  earthshine.position.set(0, 430, -2400);
+  earthshine.position.set(0, 780, -2400);
   scene.add(ambient, hemi, earthshine);
   return { sun, ambient, hemi, earthshine };
 }
