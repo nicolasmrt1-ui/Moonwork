@@ -42,8 +42,6 @@ const YEAR = 365.25;                   // Earth year, days
 const ORBIT_INC = 5.14 * Math.PI / 180; // moon orbit inclination to ecliptic
 const NODE_PERIOD = 18.6 * YEAR;       // nodal regression period, days
 const EM_RATIO = 0.00257;              // Earth-Moon / Earth-Sun distance
-const ECLIPSE_LO = Math.cos(2.4 * Math.PI / 180);  // shadow fades out beyond ~2.4 deg
-const ECLIPSE_HI = Math.cos(0.7 * Math.PI / 180);  // full effect inside ~0.7 deg
 
 // Sun direction in the moon frame — mutated each frame by the ephemeris.
 // Starts aligned with Earth (+X): t=0 is a total-eclipse full moon.
@@ -82,7 +80,29 @@ const AXIS_NEP = NEP_LOCAL.clone();                  // spin axis in texture spa
 export const MOON_R = 550;
 const VERT_EXAG = 5; // vertical exaggeration vs true lunar proportions
 
-export function heightAtDir(x, y, z) {
+// Libration: the moon's rotation isn't perfectly synchronous, so the
+// surface wobbles ±7.9 deg in longitude / ±6.7 deg in latitude over the
+// month. We rotate the terrain mesh (and the collision field with it)
+// while Earth, the sun and stars stay fixed — so Earth visibly wanders
+// in the lunar sky exactly like the real thing.
+const libQ = new THREE.Quaternion();
+const libQInv = new THREE.Quaternion();
+const _qy = new THREE.Quaternion();
+const _qz = new THREE.Quaternion();
+const _YAXIS = new THREE.Vector3(0, 1, 0);
+const _ZAXIS = new THREE.Vector3(0, 0, 1);
+const _ld = new THREE.Vector3();
+function applyLibration(u) {
+  const libLon = 7.9 * Math.PI / 180 * Math.sin(u);
+  const libLat = 6.7 * Math.PI / 180 * Math.sin(u * 0.93 + 1.1);
+  _qy.setFromAxisAngle(_YAXIS, libLon);   // longitude: spin about pole
+  _qz.setFromAxisAngle(_ZAXIS, libLat);   // latitude: tilt about equator
+  libQ.copy(_qy).multiply(_qz);
+  libQInv.copy(libQ).invert();
+}
+applyLibration(0);
+
+function heightAtDirLocal(x, y, z) {
   if (!dem) return 0;
   const l = Math.hypot(x, y, z) || 1;
   const dx = x / l, dy = y / l, dz = z / l;
@@ -104,6 +124,14 @@ export function heightAtDir(x, y, z) {
   // real meters -> world units, with vertical exaggeration for gameplay
   // (true scale is only ~+-3u of relief; 5x gives craters you can feel)
   return (v * 0.5 - 10000) * (MOON_R / REAL_MOON_R) * VERT_EXAG;
+}
+
+// world-space wrapper: un-rotate the libration before sampling the DEM,
+// so collision matches the rotated mesh exactly
+export function heightAtDir(x, y, z) {
+  if (!dem) return 0;
+  _ld.set(x, y, z).applyQuaternion(libQInv);
+  return heightAtDirLocal(_ld.x, _ld.y, _ld.z);
 }
 
 export function surfaceRadius(x, y, z) {
@@ -434,7 +462,7 @@ function buildTerrain() {
     const px = posAttr.getX(i), py = posAttr.getY(i), pz = posAttr.getZ(i);
     const l = Math.hypot(px, py, pz) || 1;
     const dx = px / l, dy = py / l, dz = pz / l;
-    const h = heightAtDir(dx, dy, dz);
+    const h = heightAtDirLocal(dx, dy, dz);
     posAttr.setXYZ(i, dx * (MOON_R + h), dy * (MOON_R + h), dz * (MOON_R + h));
   }
   geo.computeVertexNormals();
@@ -443,21 +471,43 @@ function buildTerrain() {
     normalScale: new THREE.Vector2(1.4, 1.4),
     roughness: 1.0, metalness: 0.0,
   });
-  // Earth's shadow: penumbral dimming centered on the sub-Earth point (+X),
-  // gated by uEclipse — the ephemeris drives it so shadow only appears
-  // during real eclipse geometry (sun near the Earth-Moon line).
-  const eclU = { value: 0 };
-  mat.userData.eclU = eclU;
+  // Earth's shadow with real geometry: sunlight travels along -SUN_DIR
+  // (parallel rays); a surface point is shadowed when its line to the
+  // sun passes through Earth's disk. The umbral cone shrinks and the
+  // penumbral cone grows at tan(solar angular radius) ≈ 0.26 deg.
+  // Uniforms are driven per-frame by the ephemeris — the shadow sweeps
+  // the terrain exactly when the real Sun-Earth-Moon geometry says so.
+  const shadowU = {
+    uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+    uEarthPos: { value: new THREE.Vector3(2800, 0, 0) },
+    uEarthR: { value: 46 },     // Earth radius, world units (matches sprite)
+    uConeK: { value: 0.00463 }, // tan(0.265 deg) — solar angular radius
+  };
+  mat.userData.shadowU = shadowU;
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uEclipse = eclU;
+    Object.assign(shader.uniforms, shadowU);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vMoonDir;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMoonDir = normalize(position);');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWorldPos = position;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vMoonDir;\nuniform float uEclipse;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPos;\nuniform vec3 uSunDir;\nuniform vec3 uEarthPos;\nuniform float uEarthR;\nuniform float uConeK;')
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-        float _ecl = smoothstep(${Math.cos(THREE.MathUtils.degToRad(75))}, ${Math.cos(THREE.MathUtils.degToRad(35))}, dot(normalize(vMoonDir), vec3(1.0, 0.0, 0.0)));
-        reflectedLight.directDiffuse *= (1.0 - _ecl * 0.45 * uEclipse);`);
+        {
+          vec3 _rel = vWorldPos - uEarthPos;
+          vec3 _axis = -uSunDir;
+          float _s = dot(_rel, _axis);
+          float _rho = length(_rel - _s * _axis);
+          float _ru = uEarthR - _s * uConeK;
+          float _rp = uEarthR + _s * uConeK;
+          float _back = step(0.0, _s);
+          float _e = 2.0;
+          float _umbra = _back * (1.0 - smoothstep(_ru - _e, _ru + _e, _rho));
+          float _pen = _back * (1.0 - smoothstep(_rp - _e, _rp + _e, _rho));
+          float _partial = max(_pen - _umbra, 0.0);
+          reflectedLight.directDiffuse *= (1.0 - 0.93 * _umbra - 0.5 * _partial);
+          // copper-red cast inside the umbra — real total lunar eclipses
+          reflectedLight.directDiffuse += vec3(0.10, 0.03, 0.02) * _umbra * _back;
+        }`);
   };
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
@@ -468,6 +518,7 @@ function buildTerrain() {
 // ---------- public API ----------
 export function createWorld(scene) {
   const terrain = buildTerrain();
+  terrain.quaternion.copy(libQ); // libration rotation (identity-ish at t=0)
   scene.add(terrain);
   const sky = buildSky(scene);
   const lights = buildLights(scene);
@@ -545,22 +596,21 @@ export function createWorld(scene) {
       Q_SPIN.setFromAxisAngle(AXIS_NEP, -u);
       sky.starMesh.quaternion.copy(Q_ALIGN).multiply(Q_SPIN);
 
-      // sprites follow the ephemeris
-      sky.sun.position.copy(SUN_DIR).multiplyScalar(SUN_DIST);
-      // libration: the moon's real wobble — ±7.9 deg lon, ±6.7 deg lat
-      const libLon = 7.9 * Math.PI / 180 * Math.sin(u);
-      const libLat = 6.7 * Math.PI / 180 * Math.sin(u * 0.93 + 1.1);
-      sky.earthGroup.position.set(
-        Math.cos(libLat) * Math.cos(libLon),
-        Math.sin(libLat),
-        Math.cos(libLat) * Math.sin(libLon),
-      ).multiplyScalar(2800);
+      // libration: rotate the terrain (and collision field with it) —
+      // Earth, sun and stars stay fixed, so Earth wanders in the sky
+      // exactly like the real moon's wobble
+      applyLibration(u);
+      terrain.quaternion.copy(libQ);
 
-      // Earth's shadow on the terrain only during real eclipse geometry:
-      // sun within ~0.7-2.4 deg of the Earth direction (+X).
-      const cosA = Math.min(1, Math.max(-1, SUN_DIR.x));
-      const e = Math.min(1, Math.max(0, (cosA - ECLIPSE_LO) / (ECLIPSE_HI - ECLIPSE_LO)));
-      terrain.material.userData.eclU.value = e * e * (3 - 2 * e);
+      // sprites follow the ephemeris; Earth stays on the Earth-Moon line
+      // (+X) — its apparent wobble comes from the rotating surface
+      sky.sun.position.copy(SUN_DIR).multiplyScalar(SUN_DIST);
+
+      // Earth's shadow follows the live ephemeris: sun direction plus
+      // Earth's actual position (including libration wobble).
+      const shU = terrain.material.userData.shadowU;
+      shU.uSunDir.value.copy(SUN_DIR);
+      shU.uEarthPos.value.copy(sky.earthGroup.position);
 
       // ---------- lighting follows the sun ----------
       const sunDir = SUN_DIR;
