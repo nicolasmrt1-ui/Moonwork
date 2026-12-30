@@ -77,7 +77,10 @@ const AXIS_NEP = NEP_LOCAL.clone();                  // spin axis in texture spa
 // the world is a globe of radius MOON_R centered on the origin; heightAtDir
 // bilinear-samples the real LOLA DEM, shared by mesh + gameplay so
 // collision always matches the rendered surface
-export const MOON_R = 550;
+// real proportions vs the Earth distance: 2800u ≈ 384,400 km, so the
+// moon is 2800 * 1737.4/384400 ≈ 12.7u radius. Dialed up for gameplay:
+// 12.66 true scale -> x10 (126.6) -> x4 (506.4), near the old 550.
+export const MOON_R = 506.4;
 const VERT_EXAG = 5; // vertical exaggeration vs true lunar proportions
 
 // Libration: the moon's rotation isn't perfectly synchronous, so the
