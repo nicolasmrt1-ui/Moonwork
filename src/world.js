@@ -1,19 +1,36 @@
 import * as THREE from 'three';
 
-// ---------- Polyhaven CC0 textures ----------
+// ---------- real moon terrain: NASA CGI Moon Kit (LRO LOLA + LROC WAC) ----------
+// equirectangular maps, north up, centered on 0° longitude:
+//   moon_height.bin — uint16 DEM at 4px/degree, elevation = v*0.5 - 10000 m
+//   moon_color.png  — LROC color mosaic
+//   moon_normal.png — tangent-space normals derived from the DEM
+const REAL_MOON_R = 1737400; // m, DEM reference radius
+const DEM_W = 1440, DEM_H = 720;
+
+let dem = null; // Uint16Array once loadMoonData() resolves
+export async function loadMoonData() {
+  const buf = await (await fetch('/assets/terrain/moon_height.bin')).arrayBuffer();
+  dem = new Uint16Array(buf);
+}
+
+// maps share the sphere's equirect UVs; repeat/offset align our lon
+// convention (lon = atan2(z,x)) with the texture's (col0 = -180°)
 const texLoader = new THREE.TextureLoader();
-function loadTex(url, repeat) {
+function equirectTex(url, srgb) {
   const t = texLoader.load(url);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(repeat, repeat);
+  t.wrapS = THREE.RepeatWrapping;
+  t.wrapT = THREE.ClampToEdgeWrapping;
+  t.repeat.set(-1, 1);
+  t.offset.set(1, 0);
   t.anisotropy = 8;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
-const TERRAIN_DIFF = loadTex('/assets/textures/terrain_diff.jpg', 200);   // ~12m tiles over 2400m
-const TERRAIN_NOR = loadTex('/assets/textures/terrain_nor.jpg', 200);
-const TERRAIN_ROUGH = loadTex('/assets/textures/terrain_rough.jpg', 200);
+const MOON_COLOR = equirectTex('/assets/terrain/moon_color.png', true);
+const MOON_NORMAL = equirectTex('/assets/terrain/moon_normal.png', false);
 
-// ---------- seeded RNG + value noise ----------
+// ---------- seeded RNG (stars) ----------
 function mulberry32(seed) {
   return function () {
     seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
@@ -23,77 +40,33 @@ function mulberry32(seed) {
   };
 }
 
-function makeNoise3D(seed = 1) {
-  const rand = mulberry32(seed);
-  const p = [...Array(256).keys()];
-  for (let i = 255; i > 0; i--) {
-    const j = (rand() * (i + 1)) | 0;
-    [p[i], p[j]] = [p[j], p[i]];
-  }
-  const perm = new Uint8Array(512);
-  for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
-  const val = (ix, iy, iz) => perm[(perm[(perm[ix & 255] + iy) & 255] + iz) & 255] / 255;
-  const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);
-  return function noise(x, y, z) {
-    const X = Math.floor(x), Y = Math.floor(y), Z = Math.floor(z);
-    const xf = x - X, yf = y - Y, zf = z - Z;
-    const u = fade(xf), v = fade(yf), w = fade(zf);
-    const c000 = val(X, Y, Z), c100 = val(X + 1, Y, Z);
-    const c010 = val(X, Y + 1, Z), c110 = val(X + 1, Y + 1, Z);
-    const c001 = val(X, Y, Z + 1), c101 = val(X + 1, Y, Z + 1);
-    const c011 = val(X, Y + 1, Z + 1), c111 = val(X + 1, Y + 1, Z + 1);
-    const x00 = c000 + (c100 - c000) * u, x10 = c010 + (c110 - c010) * u;
-    const x01 = c001 + (c101 - c001) * u, x11 = c011 + (c111 - c011) * u;
-    const y0 = x00 + (x10 - x00) * v, y1 = x01 + (x11 - x01) * v;
-    return y0 + (y1 - y0) * w; // 0..1
-  };
-}
-
-function fbm3(noise, x, y, z, octaves = 4, lac = 2, gain = 0.5) {
-  let amp = 1, freq = 1, sum = 0, norm = 0;
-  for (let i = 0; i < octaves; i++) {
-    sum += noise(x * freq, y * freq, z * freq) * amp;
-    norm += amp;
-    amp *= gain; freq *= lac;
-  }
-  return sum / norm;
-}
-
-const n1 = makeNoise3D(1337);
-const n2 = makeNoise3D(9001);
-const n3 = makeNoise3D(4242);
-
 // ---------- spherical moon terrain ----------
 // the world is a globe of radius MOON_R centered on the origin; heightAtDir
-// returns the radial offset for a unit direction, shared by mesh + gameplay
+// bilinear-samples the real LOLA DEM, shared by mesh + gameplay so
+// collision always matches the rendered surface
 export const MOON_R = 550;
 
-const CRATERS = [];
-{
-  const rand = mulberry32(77);
-  for (let i = 0; i < 60; i++) {
-    const u = rand() * 2 - 1, th = rand() * Math.PI * 2;
-    const s = Math.sqrt(1 - u * u);
-    const angR = 0.03 + rand() * 0.07; // angular radius (rad)
-    CRATERS.push({
-      x: s * Math.cos(th), y: u, z: s * Math.sin(th),
-      cosR: Math.cos(angR), depth: 4 + rand() * 10,
-    });
-  }
-}
-
 export function heightAtDir(x, y, z) {
-  let h = (fbm3(n1, x * 4, y * 4, z * 4) - 0.5) * 40;    // rolling dunes
-  h += (fbm3(n2, x * 15, y * 15, z * 15) - 0.5) * 7;      // detail
-  h += (fbm3(n3, x * 4.5, y * 4.5, z * 4.5) - 0.5) * 10;  // broad swells
-  for (const c of CRATERS) {
-    const dot = x * c.x + y * c.y + z * c.z;
-    if (dot > c.cosR) {
-      const t = (dot - c.cosR) / (1 - c.cosR);
-      h -= c.depth * t * t * (3 - 2 * t); // smooth crater bowl
-    }
-  }
-  return h;
+  if (!dem) return 0;
+  const l = Math.hypot(x, y, z) || 1;
+  const dx = x / l, dy = y / l, dz = z / l;
+  const lat = Math.asin(THREE.MathUtils.clamp(dy, -1, 1));
+  const lon = Math.atan2(dz, dx);
+  // DEM row 0 = north pole, col 0 = lon -180; texel centers at +0.5
+  let fx = ((lon + Math.PI) / (2 * Math.PI)) * DEM_W - 0.5;
+  let fy = ((Math.PI / 2 - lat) / Math.PI) * DEM_H - 0.5;
+  fx = ((fx % DEM_W) + DEM_W) % DEM_W;
+  fy = THREE.MathUtils.clamp(fy, 0, DEM_H - 1.001);
+  const x0 = Math.floor(fx), y0 = Math.floor(fy);
+  const tx = fx - x0, ty = fy - y0;
+  const x1 = x0 + 1 === DEM_W ? 0 : x0 + 1;
+  const y1 = y0 + 1;
+  const i00 = y0 * DEM_W + x0, i10 = y0 * DEM_W + x1;
+  const i01 = y1 * DEM_W + x0, i11 = y1 * DEM_W + x1;
+  const v = (dem[i00] * (1 - tx) + dem[i10] * tx) * (1 - ty)
+          + (dem[i01] * (1 - tx) + dem[i11] * tx) * ty;
+  // true proportions: real meters scaled onto our globe, no exaggeration
+  return (v * 0.5 - 10000) * (MOON_R / REAL_MOON_R);
 }
 
 export function surfaceRadius(x, y, z) {
@@ -389,28 +362,21 @@ function buildLights(scene, playerPos) {
 
 // ---------- terrain mesh: displaced sphere ----------
 function buildTerrain() {
-  const geo = new THREE.SphereGeometry(MOON_R, 180, 140);
+  // ~2.7u triangles vs the DEM's 2.4u/px — mesh resolves the data it displaces
+  const geo = new THREE.SphereGeometry(MOON_R, 1280, 640);
   const posAttr = geo.attributes.position;
-  const colors = new Float32Array(posAttr.count * 3);
-  const cA = new THREE.Color(0x8a8a92), cB = new THREE.Color(0x6f6f78), cC = new THREE.Color(0x9a9aa2);
-  const tmp = new THREE.Color();
   for (let i = 0; i < posAttr.count; i++) {
     const px = posAttr.getX(i), py = posAttr.getY(i), pz = posAttr.getZ(i);
     const l = Math.hypot(px, py, pz) || 1;
     const dx = px / l, dy = py / l, dz = pz / l;
     const h = heightAtDir(dx, dy, dz);
     posAttr.setXYZ(i, dx * (MOON_R + h), dy * (MOON_R + h), dz * (MOON_R + h));
-    // grey variation + darker low spots
-    const n = fbm3(n3, dx * 8, dy * 8, dz * 8, 3);
-    tmp.copy(cA).lerp(cB, n).lerp(cC, Math.min(1, Math.max(0, (h + 20) / 60)));
-    // vertex colors act as a tint over the Polyhaven regolith texture — brighten to compensate
-    colors[i * 3] = tmp.r * 1.7; colors[i * 3 + 1] = tmp.g * 1.7; colors[i * 3 + 2] = tmp.b * 1.7;
   }
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-    map: TERRAIN_DIFF, normalMap: TERRAIN_NOR, roughnessMap: TERRAIN_ROUGH,
-    vertexColors: true, roughness: 1.0, metalness: 0.02,
+    map: MOON_COLOR, normalMap: MOON_NORMAL,
+    normalScale: new THREE.Vector2(1.4, 1.4),
+    roughness: 1.0, metalness: 0.0,
   }));
   mesh.receiveShadow = true;
   return mesh;

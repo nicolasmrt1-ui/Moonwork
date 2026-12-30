@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import './style.css';
 import { loadAssets } from './assets.js';
-import { createWorld } from './world.js';
+import { createWorld, loadMoonData } from './world.js';
 import { createPlayer, buildCharacterModel, surfaceBasis } from './player.js';
 
 function fatal(msg) {
@@ -44,6 +44,12 @@ scene.fog = new THREE.FogExp2(0x000005, 0.0009);
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 9000);
 scene.add(camera);
 
+try {
+  await loadMoonData();
+} catch (e) {
+  fatal('terrain data failed — ' + (e?.message || e));
+  throw e;
+}
 const world = createWorld(scene);
 const player = createPlayer(scene, world, world.spawnDir, assets.characters?.[0] || assets.character);
 
