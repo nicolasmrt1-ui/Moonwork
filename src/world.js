@@ -16,9 +16,52 @@ export async function loadMoonData() {
   dem = new Uint16Array(buf);
 }
 
+// ---------- Earth: real globe, same treatment as the moon ----------
+// NASA-derived textures (three-globe asset set): Blue Marble color,
+// grayscale elevation, ocean specular, night-lights. Radius from real
+// proportions: Earth is 6378 km at 384,400 km -> 2800 * 6378/384400
+// ≈ 46.4 world units (matches the old sprite's disk size).
+const EARTH_R = 46.4;
+const EARTH_EQ_R = 6378000;  // m
+const EARTH_EXAG = 30;       // vertical exaggeration for visible relief
+
+let earthDem = null; // {data,w,h} once loadEarthData() resolves
+export async function loadEarthData() {
+  const img = await createImageBitmap(
+    await (await fetch('/assets/earth/earth-topology.png')).blob());
+  const cv = document.createElement('canvas');
+  cv.width = img.width; cv.height = img.height;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0);
+  const d = ctx.getImageData(0, 0, img.width, img.height);
+  earthDem = { data: d.data, w: img.width, h: img.height };
+}
+
+// elevation in world units for a world-space direction; UVs match
+// SphereGeometry (u=0 at local -X increasing toward +Z, v=0 at +Y pole,
+// image row 0 = north)
+function earthHeightAtDir(x, y, z) {
+  if (!earthDem) return 0;
+  const l = Math.hypot(x, y, z) || 1;
+  const dx = x / l, dy = y / l, dz = z / l;
+  const theta = Math.acos(THREE.MathUtils.clamp(dy, -1, 1));
+  const phi = Math.atan2(dz, -dx);
+  const u = ((phi / TAU) % 1 + 1) % 1;
+  let fx = u * earthDem.w - 0.5;
+  fx = ((fx % earthDem.w) + earthDem.w) % earthDem.w;
+  const fy = THREE.MathUtils.clamp((theta / Math.PI) * earthDem.h - 0.5, 0, earthDem.h - 1.001);
+  const x0 = Math.floor(fx), y0 = Math.floor(fy);
+  const tx = fx - x0, ty = fy - y0;
+  const x1 = (x0 + 1) % earthDem.w;
+  const i = (xx, yy) => (yy * earthDem.w + xx) * 4; // R channel
+  const hv = (earthDem.data[i(x0, y0)] * (1 - tx) + earthDem.data[i(x1, y0)] * tx) * (1 - ty)
+           + (earthDem.data[i(x0, y0 + 1)] * (1 - tx) + earthDem.data[i(x1, y0 + 1)] * tx) * ty;
+  // 8-bit land elevation -> meters (oceans are 0 = sea level)
+  return hv * (9000 / 255) * (EARTH_R / EARTH_EQ_R) * EARTH_EXAG;
+}
+const texLoader = new THREE.TextureLoader();
 // maps share the sphere's equirect UVs; repeat/offset align our lon
 // convention (lon = atan2(z,x)) with the texture's (col0 = -180°)
-const texLoader = new THREE.TextureLoader();
 function equirectTex(url, srgb) {
   const t = texLoader.load(url);
   t.wrapS = THREE.RepeatWrapping;
@@ -366,6 +409,60 @@ function makeEarthSprite() {
   return group;
 }
 
+// ---------- Earth mesh: real globe ----------
+function buildEarth() {
+  const geo = new THREE.SphereGeometry(EARTH_R, 320, 160);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i), py = pos.getY(i), pz = pos.getZ(i);
+    const l = Math.hypot(px, py, pz) || 1;
+    const h = earthHeightAtDir(px / l, py / l, pz / l);
+    pos.setXYZ(i, px / l * (EARTH_R + h), py / l * (EARTH_R + h), pz / l * (EARTH_R + h));
+  }
+  geo.computeVertexNormals();
+
+  const load = (url, srgb) => {
+    const t = texLoader.load(url);
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.ClampToEdgeWrapping;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  const mat = new THREE.MeshStandardMaterial({
+    map: load('/assets/earth/earth-blue-marble.jpg', true),
+    bumpMap: load('/assets/earth/earth-topology.png', false),
+    bumpScale: 0.6,
+    emissiveMap: load('/assets/earth/earth-night.jpg', true),
+    emissive: new THREE.Color(0xffffff),
+    emissiveIntensity: 0.9,
+    roughness: 0.72, metalness: 0.0,
+    fog: false, // scene fog would swallow Earth at 2800u
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+
+  // atmosphere rim
+  const atmo = new THREE.Mesh(
+    new THREE.SphereGeometry(EARTH_R * 1.06, 96, 48),
+    new THREE.MeshBasicMaterial({
+      color: 0x5599ff, transparent: true, opacity: 0.16,
+      side: THREE.BackSide, blending: THREE.AdditiveBlending,
+      depthWrite: false, fog: false,
+    }),
+  );
+  atmo.frustumCulled = false;
+
+  // axial tilt 23.44 deg to the ecliptic, spin on the tilted axis
+  const tilt = new THREE.Group();
+  tilt.rotation.z = THREE.MathUtils.degToRad(23.44);
+  tilt.add(mesh, atmo);
+
+  const group = new THREE.Group();
+  group.position.set(2800, 0, 0);
+  group.add(tilt);
+  return { group, mesh, tilt };
+}
+
 // ---------- sky: real starfield, Earth, Sun ----------
 function buildSky(scene) {
   const sky = new THREE.Group();
@@ -388,15 +485,13 @@ function buildSky(scene) {
   starMesh.quaternion.copy(Q_ALIGN);
   sky.add(starMesh);
 
-  // Earth — NASA Artemis II photograph as a camera-facing sprite.
-  // IRL orientation: the moon's near side (lon 0) faces +X, and Earth
-  // always hangs over the lunar equator — so Earth sits on the +X axis.
-  const earthGroup = new THREE.Group();
-  earthGroup.position.set(2800, 0, 0);
-  const earth = makeEarthSprite();
-  earthGroup.add(earth);
-
-  sky.add(earthGroup);
+  // Earth — real globe: Blue Marble + elevation + night lights, axial
+  // tilt, rotating once per sidereal day (see update()). Sits on +X —
+  // the lunar equator — like the real sub-Earth point.
+  // The Artemis photo sprite (makeEarthSprite) is preserved below,
+  // unused, in case we want it back.
+  const earth = buildEarth();
+  sky.add(earth.group);
 
   // Sun — real angular size (~0.53 deg) at eclipse-aligned direction,
   // plus a soft glare glow. Currently hidden behind Earth's disk, which
@@ -431,7 +526,7 @@ function buildSky(scene) {
   sky.add(sunGroup);
 
   scene.add(sky); // world-anchored, not camera-anchored — Earth parallaxes as you move
-  return { sky, earth, earthGroup, sun: sunGroup, starMesh };
+  return { sky, earth: earth.mesh, earthGroup: earth.group, earthMesh: earth.mesh, sun: sunGroup, starMesh };
 }
 
 // ---------- lights ----------
@@ -608,6 +703,8 @@ export function createWorld(scene) {
       // sprites follow the ephemeris; Earth stays on the Earth-Moon line
       // (+X) — its apparent wobble comes from the rotating surface
       sky.sun.position.copy(SUN_DIR).multiplyScalar(SUN_DIST);
+      // Earth rotates once per sidereal day, prograde about its tilted axis
+      sky.earthMesh.rotation.y += TAU * dt / (23.9344696 * DAY_LEN / 24);
 
       // Earth's shadow follows the live ephemeris: sun direction plus
       // Earth's actual position (including libration wobble).

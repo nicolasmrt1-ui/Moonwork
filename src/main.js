@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import './style.css';
 import { loadAssets } from './assets.js';
-import { createWorld, loadMoonData } from './world.js';
+import { createWorld, loadMoonData, loadEarthData } from './world.js';
 import { createPlayer, buildCharacterModel, surfaceBasis } from './player.js';
 
 function fatal(msg) {
@@ -46,6 +46,7 @@ scene.add(camera);
 
 try {
   await loadMoonData();
+  await loadEarthData();
 } catch (e) {
   fatal('terrain data failed — ' + (e?.message || e));
   throw e;
