@@ -101,6 +101,44 @@ export function surfaceRadius(x, y, z) {
   return MOON_R + heightAtDir(x / l, y / l, z / l);
 }
 
+// ---------- terrain queries for collision ----------
+// sampleTerrain fills a shared result for a world-space direction:
+//   h  — radial height offset (same as heightAtDir)
+//   n  — unit surface normal (tilted by the local slope)
+//   s  — unit uphill direction on the tangent plane
+//   sl — slope magnitude dh/ds (tan of the slope angle; 0 = flat)
+// Costs three heightAtDir evaluations — fine for per-frame gameplay use.
+const _tq = { h: 0, nx: 0, ny: 0, nz: 1, sx: 0, sy: 0, sz: 0, sl: 0 };
+export function sampleTerrain(x, y, z) {
+  const l = Math.hypot(x, y, z) || 1;
+  const dx = x / l, dy = y / l, dz = z / l;
+  const q = _tq;
+  q.h = heightAtDir(dx, dy, dz);
+  // tangent basis at dir
+  let tx = -dz, ty = 0, tz = dx;
+  if (Math.abs(dy) > 0.9) { tx = 1; ty = 0; tz = 0; }
+  const tl = Math.hypot(tx, ty, tz) || 1;
+  tx /= tl; ty /= tl; tz /= tl;
+  const ux = dy * tz - dz * ty, uy = dz * tx - dx * tz, uz = dx * ty - dy * tx;
+  const e = 0.012;                  // radian probe ≈ 6.6 units of arc
+  const k = 1 / (MOON_R * e);       // dh/ds per unit tangent step
+  const gx = (heightAtDir(dx + tx * e, dy + ty * e, dz + tz * e) - q.h) * k;
+  const gz = (heightAtDir(dx + ux * e, dy + uy * e, dz + uz * e) - q.h) * k;
+  // for a radial graph r(dir): normal ≈ dir - gx*t - gz*u, uphill ≈ gx*t + gz*u
+  let nx = dx - gx * tx - gz * ux;
+  let ny = dy - gx * ty - gz * uy;
+  let nz = dz - gx * tz - gz * uz;
+  const nl = Math.hypot(nx, ny, nz) || 1;
+  q.nx = nx / nl; q.ny = ny / nl; q.nz = nz / nl;
+  let sx = gx * tx + gz * ux;
+  let sy = gx * ty + gz * uy;
+  let sz = gx * tz + gz * uz;
+  const sl = Math.hypot(sx, sy, sz);
+  if (sl > 1e-5) { q.sx = sx / sl; q.sy = sy / sl; q.sz = sz / sl; q.sl = sl; }
+  else { q.sx = 0; q.sy = 0; q.sz = 0; q.sl = 0; }
+  return q;
+}
+
 // ---------- NASA photo Earth (Artemis II, art002e023506) ----------
 // real spacecraft photo as a camera-facing sprite. The photo shows roughly a
 // half-disk of Earth; we fit a circle to its curved limb, keep the photo
@@ -390,7 +428,7 @@ export function createWorld(scene) {
     moonRadius: MOON_R,
     heightAtDir,
     surfaceRadius,
-    colliders: [],
+    sampleTerrain,
     // spawn on the south pole
     spawnDir: new THREE.Vector3(0, -1, 0),
     earth: sky.earth,

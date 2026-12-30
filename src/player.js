@@ -7,6 +7,10 @@ const JUMP_COOLDOWN = 0.28;
 const WALK_SPEED = 7;
 const SPRINT_MULT = 1.8;
 const EYE_HEIGHT = 1.55;
+const MAX_SLOPE = Math.tan(THREE.MathUtils.degToRad(52)); // steepest walkable grade
+const STEP_UP = 0.55;     // max ledge rise the walker can step onto
+const SNAP_DOWN = 0.9;    // max drop snapped to before going airborne
+const SUBSTEP_DIST = 0.45; // max units per collision substep
 
 // ---- spherical surface frame ----
 // the moon is a globe centered on the origin; "up" is the radial direction.
@@ -230,6 +234,8 @@ export function createPlayer(scene, world, spawnDir, character = null) {
     dead: false,
     impact: 0,   // landing impact speed, consumed by main each frame
   };
+  const surfUp = new THREE.Vector3(); // terrain normal underfoot while grounded
+  surfUp.copy(state.pos).normalize();
   let lastJump = -1;
   const faceDir = new THREE.Vector3(0, 0, -1);
 
@@ -255,12 +261,14 @@ export function createPlayer(scene, world, spawnDir, character = null) {
     state.pos.copy(spawnPos(spawnDir.clone().normalize()));
     state.vel.set(0, 0, 0);
     state.dead = false;
+    surfUp.copy(state.pos).normalize();
     if (actions[resolved.idle]) playAnim(resolved.idle);
     if (currentAnim) { currentAnim.time = 0; }
   }
 
   const _up = new THREE.Vector3(), _tan = new THREE.Vector3(), _rad = new THREE.Vector3();
   const _des = new THREE.Vector3(), _dir = new THREE.Vector3(), _feet = new THREE.Vector3();
+  const _slope = new THREE.Vector3();
 
   // camYaw: camera yaw; moveX/moveZ: -1..1; spaceHeld: jump; sprint
   function update(dt, camYaw, moveX, moveZ, spaceHeld, sprint) {
@@ -288,40 +296,72 @@ export function createPlayer(scene, world, spawnDir, character = null) {
     _tan.copy(state.vel).addScaledVector(_up, -radial);
     const k = 1 - Math.exp(-10 * dt);
     _tan.lerp(_des, k);
-    let rad = radial + GRAVITY * dt;
 
-    // jump (on press, ground only) — flight returns with the suit system
-    if (spaceHeld && state.grounded && elapsedSince(lastJump) > JUMP_COOLDOWN) {
-      rad = JUMP_VEL;
-      state.grounded = false;
-      lastJump = performance.now() / 1000;
-    }
+    const jumped = spaceHeld && state.grounded && elapsedSince(lastJump) > JUMP_COOLDOWN;
+    if (jumped) lastJump = performance.now() / 1000;
 
-    state.vel.copy(_tan).addScaledVector(_up, rad);
-    state.pos.addScaledVector(state.vel, dt);
-
-    // ground: radial distance vs displaced sphere surface
-    _dir.copy(state.pos).normalize();
-    const surfR = R + world.heightAtDir(_dir.x, _dir.y, _dir.z);
-    const groundR = surfR + EYE_HEIGHT;
-    const r = state.pos.length();
-    if (r <= groundR) {
-      const fallSpeed = -state.vel.dot(_up);
-      if (fallSpeed > 6) state.impact = Math.max(state.impact, fallSpeed);
-      state.pos.copy(_dir).multiplyScalar(groundR);
-      state.vel.copy(_tan); // kill radial velocity
-      state.grounded = true;
+    if (state.grounded && !jumped) {
+      // ---- grounded: substepped walk with slope/step collision ----
+      state.vel.copy(_tan);
+      let remaining = dt, guard = 0;
+      while (remaining > 1e-4 && guard++ < 12) {
+        const sp = state.vel.length();
+        const dtSub = Math.min(remaining, sp > 0.01 ? SUBSTEP_DIST / sp : remaining);
+        remaining -= dtSub;
+        _dir.copy(state.pos).addScaledVector(state.vel, dtSub).normalize();
+        const q = world.sampleTerrain(_dir.x, _dir.y, _dir.z);
+        const feetR = state.pos.length() - EYE_HEIGHT;
+        const surfR = R + q.h;
+        const rise = surfR - feetR;
+        if (rise > STEP_UP || (rise > 0.02 && q.sl > MAX_SLOPE)) {
+          // wall or unclimbable grade — kill the uphill velocity, slide the rest
+          const into = state.vel.x * q.sx + state.vel.y * q.sy + state.vel.z * q.sz;
+          if (into > 0) state.vel.addScaledVector(_slope.set(q.sx, q.sy, q.sz), -into);
+          continue;
+        }
+        if (feetR - surfR > SNAP_DOWN) {
+          // walked off a ledge — go airborne keeping current velocity
+          state.grounded = false;
+          state.pos.addScaledVector(state.vel, dtSub);
+          break;
+        }
+        // accept: snap feet onto the surface (climbs or descends within limits)
+        state.pos.copy(_dir).multiplyScalar(surfR + EYE_HEIGHT);
+        surfUp.set(q.nx, q.ny, q.nz);
+      }
     } else {
-      state.grounded = r - groundR < 0.05;
+      // ---- airborne: ballistic arc + landing ----
+      state.grounded = false;
+      let rad = radial + GRAVITY * dt;
+      if (jumped) rad = JUMP_VEL;
+      state.vel.copy(_tan).addScaledVector(_up, rad);
+      state.pos.addScaledVector(state.vel, dt);
+
+      _dir.copy(state.pos).normalize();
+      const surfR = R + world.heightAtDir(_dir.x, _dir.y, _dir.z);
+      const r = state.pos.length();
+      if (r <= surfR + EYE_HEIGHT) {
+        const fallSpeed = -state.vel.dot(_dir);
+        if (fallSpeed > 6) state.impact = Math.max(state.impact, fallSpeed);
+        state.pos.copy(_dir).multiplyScalar(surfR + EYE_HEIGHT);
+        const vn = state.vel.dot(_dir);
+        if (vn < 0) state.vel.addScaledVector(_dir, -vn); // keep tangential momentum
+        state.grounded = true;
+        const q = world.sampleTerrain(_dir.x, _dir.y, _dir.z);
+        surfUp.set(q.nx, q.ny, q.nz);
+      }
     }
+
+    // actual horizontal velocity for facing + animation
+    _tan.copy(state.vel).addScaledVector(_up, -state.vel.dot(_up));
+    const hSpeed = _tan.length();
 
     // face movement direction (smoothed)
-    const hSpeed = _tan.length();
     if (hSpeed > 0.5) {
       _rad.copy(_tan).normalize();
       faceDir.lerp(_rad, Math.min(1, 12 * dt)).normalize();
-      _feet.copy(state.pos).addScaledVector(_up, -EYE_HEIGHT);
-      group.up.copy(_up);
+      _feet.copy(state.pos).addScaledVector(state.grounded ? surfUp : _up, -EYE_HEIGHT);
+      group.up.copy(state.grounded ? surfUp : _up);
       group.lookAt(_feet.addScaledVector(faceDir, 10));
     }
 
@@ -331,9 +371,10 @@ export function createPlayer(scene, world, spawnDir, character = null) {
     else if (hSpeed > 0.5) playAnim(resolved.walk);
     else playAnim(resolved.idle);
 
-    _feet.copy(state.pos).addScaledVector(_up, -EYE_HEIGHT);
+    const effUp = state.grounded ? surfUp : _up;
+    _feet.copy(state.pos).addScaledVector(effUp, -EYE_HEIGHT);
     group.position.copy(_feet);
-    group.up.copy(_up);
+    group.up.copy(effUp);
   }
 
   function toggleSuit() {

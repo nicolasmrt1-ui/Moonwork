@@ -374,25 +374,6 @@ function updateGameplay(dt) {
   }
 }
 
-// ---------- collision ----------
-function resolveCollisions() {
-  const p = player.state.pos;
-  const PR = 0.45; // player radius
-
-  for (const c of world.colliders) {
-    const dx = p.x - c.x, dz = p.z - c.z;
-    const rr = c.r + PR;
-    const d2 = dx * dx + dz * dz;
-    if (d2 < rr * rr && d2 > 1e-6) {
-      const d = Math.sqrt(d2), s = rr / d;
-      p.x = c.x + dx * s;
-      p.z = c.z + dz * s;
-    }
-  }
-
-  // no dome wall — the base is open-air; R is only the pressurized gameplay zone
-}
-
 // ---------- ability cooldowns / effects ----------
 function updateAbilities(dt) {
   ABIL.blink.left = Math.max(0, ABIL.blink.left - dt);
@@ -452,7 +433,6 @@ function tick() {
       const spaceHeld = keys.has('Space');
       const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
       player.update(dt, camYaw, moveX, moveZ, spaceHeld, sprint);
-      resolveCollisions();
       updateCamera(dt);
       updateGameplay(dt);
       updateAbilities(dt);
