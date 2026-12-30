@@ -63,7 +63,7 @@ const abilHackEl = document.getElementById('abil-hack');
 
 // ---------- game state ----------
 let state = 'menu'; // menu | playing | paused | dead
-let camYaw = 0, camPitch = -0.15;
+let camYaw = 0, camPitch = -0.15, camDist = 7.2;
 let hp = 100, hpMax = 100;
 const keys = new Set();
 let hintTimer = 0;
@@ -235,6 +235,11 @@ document.addEventListener('mousemove', (e) => {
   camPitch = THREE.MathUtils.clamp(camPitch, -1.15, 1.15);
 });
 
+addEventListener('wheel', (e) => {
+  if (state !== 'playing') return;
+  camDist = THREE.MathUtils.clamp(camDist + e.deltaY * 0.01, 2.8, 14);
+}, { passive: true });
+
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement !== renderer.domElement && state === 'playing') {
     pause();
@@ -302,7 +307,7 @@ const _fwd = new THREE.Vector3();
 
 function updateCamera(dt) {
   const head = player.state.pos;
-  const dist = 7.2, shoulder = 0.9;
+  const dist = camDist, shoulder = 0.9;
 
   // camera offset from yaw/pitch
   const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
