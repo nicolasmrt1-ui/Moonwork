@@ -94,7 +94,7 @@ export const heightAt = heightRaw;
 const EARTH_PHOTO = '/assets/sky/earth_art002e023506.jpg';
 const EARTH_DISK_U = 0.48, EARTH_DISK_V = 0.60; // disk centroid in texture space
 // smooth base cut (image px): everything below this line is removed
-const EARTH_BASE = [[450, 1100], [1580, 439]];
+const EARTH_BASE = [[437, 1079], [1555, 409]];
 
 function makeEarthSprite() {
   const group = new THREE.Group();
