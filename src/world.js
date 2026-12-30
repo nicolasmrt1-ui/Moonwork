@@ -88,72 +88,40 @@ function heightRaw(x, z) {
 
 export const heightAt = heightRaw;
 
-// ---------- procedural Earth texture ----------
-function makeEarthTexture() {
-  const W = 512, H = 256;
-  const cv = document.createElement('canvas');
-  cv.width = W; cv.height = H;
-  const ctx = cv.getContext('2d');
-  const img = ctx.createImageData(W, H);
-  const cont = makeNoise2D(555);
-  const det = makeNoise2D(556);
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const u = x / W, v = y / H;
-      const e = fbm(cont, u * 6, v * 6, 5);
-      const d = fbm(det, u * 18, v * 18, 3);
-      const i = (y * W + x) * 4;
-      const polar = Math.abs(v - 0.5) * 2;
-      if (polar > 0.86 || e < 0.46) {
-        // ocean, deeper = darker
-        const depth = Math.min(1, (0.46 - e) * 6);
-        img.data[i] = 10 + depth * 10;
-        img.data[i + 1] = 40 + depth * 20;
-        img.data[i + 2] = 110 + depth * 60;
-      } else {
-        // land: greens/tans/browns by detail noise
-        const g = Math.min(1, Math.max(0, (e - 0.46) * 4));
-        img.data[i] = 60 + d * 80 + g * 40;
-        img.data[i + 1] = 110 + d * 60;
-        img.data[i + 2] = 50 + d * 30;
-      }
-      if (polar > 0.8) { // ice caps blend
-        const k = Math.min(1, (polar - 0.8) / 0.08);
-        img.data[i] = img.data[i] * (1 - k) + 235 * k;
-        img.data[i + 1] = img.data[i + 1] * (1 - k) + 240 * k;
-        img.data[i + 2] = img.data[i + 2] * (1 - k) + 245 * k;
-      }
-      img.data[i + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
-}
+// ---------- NASA photo Earth (Artemis II, art002e023506) ----------
+// real spacecraft photo as a camera-facing sprite; near-black space is keyed
+// out so the starfield shows through around the planet
+const EARTH_PHOTO = '/assets/sky/earth_art002e023506.jpg';
+const EARTH_DISK_U = 0.445, EARTH_DISK_V = 0.626; // disk centroid in texture space
 
-function makeCloudTexture() {
-  const W = 512, H = 256;
-  const cv = document.createElement('canvas');
-  cv.width = W; cv.height = H;
-  const ctx = cv.getContext('2d');
-  const img = ctx.createImageData(W, H);
-  const cl = makeNoise2D(777);
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const u = x / W, v = y / H;
-      const c = fbm(cl, u * 8, v * 8, 4);
-      const i = (y * W + x) * 4;
-      const a = c > 0.58 ? Math.min(1, (c - 0.58) * 6) : 0;
-      img.data[i] = 255; img.data[i + 1] = 255; img.data[i + 2] = 255;
-      img.data[i + 3] = a * 200;
+function makeEarthSprite() {
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    alphaTest: 0.5, fog: false, depthWrite: true,
+  }));
+  sprite.scale.set(1480, 990, 1);
+  sprite.center.set(EARTH_DISK_U, EARTH_DISK_V);
+  sprite.frustumCulled = false;
+
+  const img = new Image();
+  img.src = EARTH_PHOTO;
+  img.onload = () => {
+    const cv = document.createElement('canvas');
+    cv.width = img.width; cv.height = img.height;
+    const ctx = cv.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const d = ctx.getImageData(0, 0, cv.width, cv.height);
+    for (let i = 0; i < d.data.length; i += 4) {
+      const l = 0.3 * d.data[i] + 0.5 * d.data[i + 1] + 0.2 * d.data[i + 2];
+      if (l < 16) d.data[i + 3] = 0; // space black -> transparent
     }
-  }
-  ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+    ctx.putImageData(d, 0, 0);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    sprite.material.map = tex;
+    sprite.material.needsUpdate = true;
+  };
+  return sprite;
 }
 
 // ---------- sky: stars, Earth, atmosphere ----------
@@ -187,29 +155,11 @@ function buildSky(scene) {
   stars.frustumCulled = false;
   sky.add(stars);
 
-  // Earth — big in the sky, hanging over the -Z horizon
+  // Earth — NASA Artemis II photograph as a camera-facing sprite
   const earthGroup = new THREE.Group();
   earthGroup.position.set(0, 430, -2400);
-  earthGroup.rotation.z = 0.25;
-  const earth = new THREE.Mesh(
-    new THREE.SphereGeometry(460, 48, 32),
-    new THREE.MeshStandardMaterial({
-      map: makeEarthTexture(), roughness: 0.9, metalness: 0,
-      fog: false,
-      emissive: 0x0a1a33, emissiveIntensity: 0.7, // keep night side visible
-    })
-  );
-  earth.frustumCulled = false;
+  const earth = makeEarthSprite();
   earthGroup.add(earth);
-
-  const clouds = new THREE.Mesh(
-    new THREE.SphereGeometry(478, 48, 32),
-    new THREE.MeshLambertMaterial({
-      map: makeCloudTexture(), transparent: true, depthWrite: false, fog: false,
-    })
-  );
-  clouds.frustumCulled = false;
-  earthGroup.add(clouds);
 
   // atmosphere rim
   const atmo = new THREE.Mesh(
@@ -230,7 +180,7 @@ function buildSky(scene) {
 
   sky.add(earthGroup);
   scene.add(sky); // world-anchored, not camera-anchored — Earth parallaxes as you move
-  return { sky, earth, clouds, stars };
+  return { sky, earth, stars };
 }
 
 // ---------- lights ----------
@@ -297,7 +247,6 @@ export function createWorld(scene) {
     colliders: [],
     spawn: { x: 0, z: 5 },
     earth: sky.earth,
-    clouds: sky.clouds,
     lights,
 
     update(dt, t, playerPos) {
