@@ -93,6 +93,8 @@ export const heightAt = heightRaw;
 // resolution so edges stay smooth and the photo's own frame cuts remain straight
 const EARTH_PHOTO = '/assets/sky/earth_art002e023506.jpg';
 const EARTH_DISK_U = 0.48, EARTH_DISK_V = 0.60; // disk centroid in texture space
+// smooth base cut (image px): everything below this line is removed
+const EARTH_BASE = [[450, 1100], [1580, 439]];
 
 function makeEarthSprite() {
   const group = new THREE.Group();
@@ -147,8 +149,16 @@ function makeEarthSprite() {
       if (y > 0) seed(i - W);
       if (y < H - 1) seed(i + W);
     }
-    for (let i = 0; i < W * H; i++) {
-      if (space[i]) d.data[i * 4 + 3] = 0;
+    // smooth base: straight cut along EARTH_BASE, extended horizontally past
+    // the endpoints — removes everything below the line
+    const [b0, b1] = EARTH_BASE;
+    const baseSlope = (b1[1] - b0[1]) / (b1[0] - b0[0]);
+    const baseAt = (x) => b0[1] + (x - b0[0]) * baseSlope; // infinite straight cut
+    for (let y = 0; y < H; y++) {
+      const row = y * W;
+      for (let x = 0; x < W; x++) {
+        if (space[row + x] || y > baseAt(x)) d.data[(row + x) * 4 + 3] = 0;
+      }
     }
     ctx.putImageData(d, 0, 0);
     const tex = new THREE.CanvasTexture(cv);
