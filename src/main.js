@@ -226,7 +226,6 @@ addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (state === 'menu' && /^Digit[1-4]$/.test(e.code)) selectSkin(signIndex * 4 + Number(e.code.slice(-1)) - 1);
   if (e.code === 'KeyR' && state === 'dead') restart();
-  if (e.code === 'KeyX' && state === 'playing') player.toggleSuit();
   if (e.code === 'KeyE' && !e.repeat && state === 'playing' && abilitiesReady()) {
     setCamo(!ABIL.camo.on);
   }
