@@ -16,6 +16,7 @@ const MAX_SLOPE = Math.tan(THREE.MathUtils.degToRad(52)); // steepest walkable g
 const STEP_UP = 0.55 * CHAR_SCALE;     // max ledge rise the walker can step onto
 const SNAP_DOWN = 0.9 * CHAR_SCALE;    // max drop snapped to before going airborne
 const SUBSTEP_DIST = 0.45 * CHAR_SCALE; // max units per collision substep
+const SPEED_CAP = WALK_SPEED * SPRINT_MULT * 1.35; // no downhill slingshots
 
 // ---- spherical surface frame ----
 // the moon is a globe centered on the origin; "up" is the radial direction.
@@ -273,7 +274,7 @@ export function createPlayer(scene, world, spawnDir, character = null) {
         // lunar gravity's component tangent to the slope, damped — you feel
         // uphill cost and downhill pull without uncontrollable sliding
         const dnc = _dir.x * q.nx + _dir.y * q.ny + _dir.z * q.nz;
-        const gk = GRAVITY * 0.25 * dtSub;
+        const gk = GRAVITY * 0.12 * dtSub;
         state.vel.x += gk * (_dir.x - q.nx * dnc);
         state.vel.y += gk * (_dir.y - q.ny * dnc);
         state.vel.z += gk * (_dir.z - q.nz * dnc);
@@ -301,6 +302,9 @@ export function createPlayer(scene, world, spawnDir, character = null) {
         lastSl = q.sl;
         _sDir.set(q.sx, q.sy, q.sz);
       }
+      // cap ground speed — slope pull can't build sling-shot momentum
+      const sp = state.vel.length();
+      if (sp > SPEED_CAP) state.vel.multiplyScalar(SPEED_CAP / sp);
     } else {
       // ---- airborne: ballistic arc + landing ----
       state.grounded = false;
